@@ -1,9 +1,14 @@
 using Atlas.Core.Native;
 using Atlas.Core.Storage;
+using Microsoft.Win32;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace Atlas.Core.Services;
 
@@ -39,6 +44,32 @@ public sealed class DriverUpdateItem
     public string SizeFormatted => SizeBytes > 0 ? PortablePaths.FormatBytes(SizeBytes) : "Не указан";
 }
 
+public sealed class DriverStorePackage
+{
+    public string PublishedName { get; init; } = "";
+    public string OriginalName { get; init; } = "";
+    public string Provider { get; init; } = "";
+    public string ClassName { get; init; } = "";
+    public string ClassGuid { get; init; } = "";
+    public string VersionText { get; init; } = "";
+    public DateTime? DriverDate { get; init; }
+    public Version? ParsedVersion { get; init; }
+    public long SizeBytes { get; set; }
+    public string RepositoryFolder { get; set; } = "";
+    public bool InUse { get; set; }
+    public string InUseDevices { get; init; } = "";
+    public bool IsSuperseded { get; set; }
+    public bool IsSelected { get; set; }
+
+    public bool CanDelete => !InUse;
+    public string SizeFormatted => SizeBytes > 0 ? PortablePaths.FormatBytes(SizeBytes) : "—";
+    public string DateFormatted => DriverDate.HasValue ? DriverDate.Value.ToString("dd.MM.yyyy") : "";
+    public string StatusLabel => InUse ? "Используется" : (IsSuperseded ? "Устаревшая копия" : "Не используется");
+    public string Subtitle => string.IsNullOrWhiteSpace(InUseDevices)
+        ? $"{Provider} · {ClassName}".Trim(' ', '·')
+        : $"{Provider} · {InUseDevices}".Trim(' ', '·');
+}
+
 /// <summary>
 /// Manages device diagnostics (native WMI), official Windows Update driver updates (native COM),
 /// local .inf installation and driver export (hidden pnputil.exe with CreateNoWindow = true).
@@ -47,10 +78,403 @@ public sealed class DriverUpdateItem
 public sealed class DriversService
 {
     private readonly JournalService _journal;
+    private static readonly Regex OemInfRegex = new(@"^oem\d+\.inf$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public DriversService(JournalService journal)
     {
         _journal = journal;
+    }
+
+    public Task<(List<DriverStorePackage> Packages, string? Error)> ScanDriverStoreAsync(CancellationToken ct = default)
+    {
+        return Task.Run(async () =>
+        {
+            var activeInfs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool activeQueryOk = false;
+            try
+            {
+                using var searcher = new ManagementObjectSearcher("SELECT InfName FROM Win32_PnPSignedDriver");
+                foreach (ManagementObject obj in searcher.Get())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    using (obj)
+                    {
+                        var inf = obj["InfName"]?.ToString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(inf))
+                            activeInfs.Add(inf);
+                    }
+                }
+                activeQueryOk = true;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { }
+
+            if (!activeQueryOk)
+                return (new List<DriverStorePackage>(), "Не удалось проверить активные драйверы устройств (WMI) — удаление временно недоступно.");
+
+            var pnpPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "pnputil.exe");
+            var (exitCode, stdout, stderr) = await RunHiddenProcessAsync(
+                pnpPath,
+                ["/enum-drivers", "/devices", "/format", "xml"],
+                ct);
+
+            List<DriverStorePackage> packages;
+            if (!string.IsNullOrWhiteSpace(stdout) && stdout.Contains("<PnpUtil", StringComparison.OrdinalIgnoreCase))
+            {
+                packages = ParseDriverStoreXml(stdout, activeInfs);
+            }
+            else
+            {
+                var (txtCode, txtOut, txtErr) = await RunHiddenProcessAsync(
+                    pnpPath,
+                    ["/enum-drivers", "/devices"],
+                    ct);
+                if (string.IsNullOrWhiteSpace(txtOut) && txtCode != 0 && exitCode != 0)
+                    return (new List<DriverStorePackage>(), $"Не удалось прочитать хранилище драйверов: {(string.IsNullOrWhiteSpace(txtErr) ? stderr : txtErr).Trim()}");
+                packages = ParseDriverStoreText(txtOut, activeInfs);
+            }
+
+            // Enrich with folder path and byte size from DriverDatabase -> DriverStore\FileRepository
+            var repoRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "DriverStore", "FileRepository");
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            foreach (var pkg in packages)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    using var infKey = hklm.OpenSubKey($@"SYSTEM\DriverDatabase\DriverInfFiles\{pkg.PublishedName}", writable: false);
+                    var activeFolder = infKey?.GetValue("Active")?.ToString();
+                    if (string.IsNullOrWhiteSpace(activeFolder) && infKey?.GetValue(null) is string[] arr && arr.Length > 0)
+                        activeFolder = arr[0];
+
+                    if (!string.IsNullOrWhiteSpace(activeFolder))
+                    {
+                        var folderName = Path.GetFileName(activeFolder.Trim());
+                        var fullRepoPath = Path.Combine(repoRoot, folderName);
+                        if (Directory.Exists(fullRepoPath))
+                        {
+                            pkg.RepositoryFolder = fullRepoPath;
+                            pkg.SizeBytes = ComputeDirectorySizeNoFollow(fullRepoPath, ct);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+            }
+
+            var ordered = packages
+                .OrderByDescending(p => p.IsSuperseded)
+                .ThenBy(p => p.InUse)
+                .ThenByDescending(p => p.SizeBytes)
+                .ThenBy(p => p.OriginalName, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+
+            return (ordered, (string?)null);
+        }, ct);
+    }
+
+    internal static List<DriverStorePackage> ParseDriverStoreXml(string xml, HashSet<string> signedActiveInfs)
+    {
+        var list = new List<DriverStorePackage>();
+        if (string.IsNullOrWhiteSpace(xml)) return list;
+
+        int xmlStart = xml.IndexOf('<');
+        if (xmlStart > 0) xml = xml[xmlStart..];
+
+        XDocument doc;
+        try
+        {
+            doc = XDocument.Parse(xml);
+        }
+        catch
+        {
+            return list;
+        }
+
+        foreach (var drv in doc.Descendants("Driver"))
+        {
+            var pubName = (drv.Attribute("DriverName")?.Value ?? "").Trim();
+            if (!OemInfRegex.IsMatch(pubName)) continue;
+
+            var origName = (drv.Element("OriginalName")?.Value ?? "").Trim();
+            var provider = (drv.Element("ProviderName")?.Value ?? "").Trim();
+            var className = (drv.Element("ClassName")?.Value ?? "").Trim();
+            var classGuid = (drv.Element("ClassGuid")?.Value ?? "").Trim();
+            var verRaw = (drv.Element("DriverVersion")?.Value ?? "").Trim();
+            var (date, verText, parsedVer) = ParseDriverVersionField(verRaw);
+
+            var devNames = drv.Element("Devices")?
+                .Elements("Device")
+                .Select(d => (d.Element("DeviceDescription")?.Value ?? d.Attribute("InstanceId")?.Value ?? "").Trim())
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(3)
+                .ToList() ?? [];
+
+            bool inUse = devNames.Count > 0 ||
+                         (drv.Element("Devices")?.Elements("Device").Any() == true) ||
+                         signedActiveInfs.Contains(pubName);
+
+            list.Add(new DriverStorePackage
+            {
+                PublishedName = pubName,
+                OriginalName = string.IsNullOrWhiteSpace(origName) ? pubName : origName,
+                Provider = provider,
+                ClassName = className,
+                ClassGuid = classGuid,
+                VersionText = verText,
+                DriverDate = date,
+                ParsedVersion = parsedVer,
+                InUse = inUse,
+                InUseDevices = string.Join(", ", devNames)
+            });
+        }
+
+        MarkSupersededPackages(list);
+        return list;
+    }
+
+    internal static List<DriverStorePackage> ParseDriverStoreText(string text, HashSet<string> signedActiveInfs)
+    {
+        var list = new List<DriverStorePackage>();
+        if (string.IsNullOrWhiteSpace(text)) return list;
+
+        string pub = "", orig = "", provider = "", className = "", classGuid = "", verRaw = "";
+        var devices = new List<string>();
+        bool hasAnyDevice = false;
+
+        void Flush()
+        {
+            if (!OemInfRegex.IsMatch(pub)) return;
+            var (date, verText, parsedVer) = ParseDriverVersionField(verRaw);
+            list.Add(new DriverStorePackage
+            {
+                PublishedName = pub,
+                OriginalName = string.IsNullOrWhiteSpace(orig) ? pub : orig,
+                Provider = provider,
+                ClassName = className,
+                ClassGuid = classGuid,
+                VersionText = verText,
+                DriverDate = date,
+                ParsedVersion = parsedVer,
+                InUse = hasAnyDevice || signedActiveInfs.Contains(pub),
+                InUseDevices = string.Join(", ", devices.Distinct(StringComparer.OrdinalIgnoreCase).Take(3))
+            });
+            pub = orig = provider = className = classGuid = verRaw = "";
+            devices.Clear();
+            hasAnyDevice = false;
+        }
+
+        foreach (var rawLine in text.Split(["\r\n", "\n"], StringSplitOptions.None))
+        {
+            var line = rawLine.Trim();
+            if (line.StartsWith("Published Name:", StringComparison.OrdinalIgnoreCase))
+            {
+                Flush();
+                pub = line["Published Name:".Length..].Trim();
+            }
+            else if (line.StartsWith("Original Name:", StringComparison.OrdinalIgnoreCase))
+                orig = line["Original Name:".Length..].Trim();
+            else if (line.StartsWith("Provider Name:", StringComparison.OrdinalIgnoreCase))
+                provider = line["Provider Name:".Length..].Trim();
+            else if (line.StartsWith("Class Name:", StringComparison.OrdinalIgnoreCase))
+                className = line["Class Name:".Length..].Trim();
+            else if (line.StartsWith("Class GUID:", StringComparison.OrdinalIgnoreCase))
+                classGuid = line["Class GUID:".Length..].Trim();
+            else if (line.StartsWith("Driver Version:", StringComparison.OrdinalIgnoreCase))
+                verRaw = line["Driver Version:".Length..].Trim();
+            else if (line.StartsWith("Instance ID:", StringComparison.OrdinalIgnoreCase))
+                hasAnyDevice = true;
+            else if (line.StartsWith("Device Description:", StringComparison.OrdinalIgnoreCase))
+                devices.Add(line["Device Description:".Length..].Trim());
+        }
+        Flush();
+
+        MarkSupersededPackages(list);
+        return list;
+    }
+
+    private static void MarkSupersededPackages(List<DriverStorePackage> packages)
+    {
+        var groups = packages.GroupBy(
+            p => (p.OriginalName.ToLowerInvariant(), p.ClassGuid.ToLowerInvariant(), p.Provider.ToLowerInvariant()));
+
+        foreach (var group in groups)
+        {
+            var ordered = group
+                .OrderByDescending(p => p.ParsedVersion ?? new Version(0, 0, 0, 0))
+                .ThenByDescending(p => p.DriverDate ?? DateTime.MinValue)
+                .ThenByDescending(p => p.InUse)
+                .ToList();
+
+            if (ordered.Count < 2) continue;
+
+            // Keep index 0 (newest version) and every package currently in use
+            var newest = ordered[0];
+            for (int i = 1; i < ordered.Count; i++)
+            {
+                var candidate = ordered[i];
+                if (candidate.InUse) continue;
+
+                bool strictlyOlder = false;
+                if (newest.ParsedVersion is not null && candidate.ParsedVersion is not null)
+                    strictlyOlder = candidate.ParsedVersion < newest.ParsedVersion;
+                if (!strictlyOlder && newest.DriverDate.HasValue && candidate.DriverDate.HasValue)
+                    strictlyOlder = candidate.DriverDate.Value < newest.DriverDate.Value;
+                if (!strictlyOlder && newest.ParsedVersion == candidate.ParsedVersion && newest.DriverDate == candidate.DriverDate)
+                    strictlyOlder = false;
+
+                if (strictlyOlder)
+                    candidate.IsSuperseded = true;
+            }
+        }
+    }
+
+    private static (DateTime? Date, string VersionText, Version? ParsedVersion) ParseDriverVersionField(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return (null, "", null);
+        var parts = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        DateTime? date = null;
+        string verText = "";
+        Version? parsed = null;
+
+        foreach (var part in parts)
+        {
+            if (date is null && DateTime.TryParseExact(part, ["MM/dd/yyyy", "M/d/yyyy", "dd.MM.yyyy", "yyyy-MM-dd"],
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+            {
+                date = dt;
+            }
+            else if (parsed is null && Version.TryParse(part, out var v))
+            {
+                parsed = v;
+                verText = part;
+            }
+            else if (string.IsNullOrEmpty(verText))
+            {
+                verText = part;
+            }
+        }
+        return (date, verText, parsed);
+    }
+
+    private static long ComputeDirectorySizeNoFollow(string rootDir, CancellationToken ct)
+    {
+        long total = 0;
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+        while (stack.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var dir = stack.Pop();
+            foreach (var entry in FastDirectoryScanner.EnumerateChildren(dir))
+            {
+                if (entry.IsDirectory) stack.Push(entry.FullPath);
+                else total += entry.SizeBytes;
+            }
+        }
+        return total;
+    }
+
+    public async Task<OperationResult> DeleteDriverPackagesAsync(
+        IReadOnlyList<DriverStorePackage> packages,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!Win32Interop.IsElevated())
+            return new OperationResult(false, "Для удаления старых копий драйверов нужны права администратора.");
+
+        var targets = packages.ToList();
+        if (targets.Count == 0)
+            return new OperationResult(false, "Не выбрано ни одной копии драйвера.");
+
+        var pnpPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "pnputil.exe");
+
+        // Re-verify live driver store state right before deleting any package
+        var (livePackages, scanErr) = await ScanDriverStoreAsync(ct);
+        if (!string.IsNullOrEmpty(scanErr))
+            return new OperationResult(false, scanErr);
+        var liveMap = livePackages.ToDictionary(p => p.PublishedName, StringComparer.OrdinalIgnoreCase);
+
+        int deleted = 0;
+        int skipped = 0;
+        int failed = 0;
+        long freedBytes = 0;
+
+        for (int i = 0; i < targets.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var pkg = targets[i];
+            if (pkg.InUse || !OemInfRegex.IsMatch(pkg.PublishedName))
+            {
+                skipped++;
+                continue;
+            }
+            if (!liveMap.TryGetValue(pkg.PublishedName, out var live) ||
+                live.InUse ||
+                !string.Equals(live.OriginalName, pkg.OriginalName, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(live.VersionText, pkg.VersionText, StringComparison.OrdinalIgnoreCase))
+            {
+                skipped++;
+                continue;
+            }
+
+            progress?.Report($"Удаление ({i + 1}/{targets.Count}): {pkg.OriginalName} ({pkg.PublishedName})...");
+            // Never pass /force so Windows itself continues protecting active drivers
+            var (exitCode, _, stderr) = await RunHiddenProcessAsync(pnpPath, ["/delete-driver", pkg.PublishedName], ct);
+            if (exitCode == 0 || exitCode == 3010)
+            {
+                deleted++;
+                freedBytes += pkg.SizeBytes;
+                _journal.Append("Драйверы", "Удалена старая копия", $"{pkg.OriginalName} ({pkg.PublishedName})", pkg.SizeBytes, true, pkg.VersionText);
+            }
+            else
+            {
+                failed++;
+                _journal.Append("Драйверы", "Не удалось удалить копию", $"{pkg.OriginalName} ({pkg.PublishedName})", 0, false, stderr.Trim());
+            }
+        }
+
+        var msg = $"Удалено копий: {deleted} ({PortablePaths.FormatBytes(freedBytes)})" +
+                  (skipped > 0 ? $", пропущено активных: {skipped}" : "") +
+                  (failed > 0 ? $", ошибок: {failed}" : "") + ".";
+        return new OperationResult(deleted > 0 || (failed == 0 && skipped == 0), msg);
+    }
+
+    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunHiddenProcessAsync(
+        string fileName,
+        string[] arguments,
+        CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = fileName,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+
+        using var proc = Process.Start(psi);
+        if (proc is null)
+            return (-1, "", "Не удалось запустить системную утилиту.");
+
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
+        try
+        {
+            await Task.WhenAll(stdoutTask, stderrTask);
+            await proc.WaitForExitAsync(ct);
+            return (proc.ExitCode, stdoutTask.Result, stderrTask.Result);
+        }
+        catch (OperationCanceledException)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            throw;
+        }
     }
 
     public Task<List<DeviceDriverInfo>> ScanDevicesAsync(bool onlyProblems, CancellationToken ct = default)

@@ -1,5 +1,6 @@
 using Atlas.Core.Native;
 using Atlas.Core.Services;
+using Atlas.Core.Storage;
 using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,9 +14,11 @@ public partial class DriversView : UserControl
     private List<DeviceDriverInfo> _problemDevices = [];
     private List<DeviceDriverInfo> _allDevices = [];
     private List<DriverUpdateItem> _updates = [];
+    private List<DriverStorePackage> _storePackages = [];
     private bool _problemsLoaded;
     private bool _allLoaded;
     private bool _updatesLoaded;
+    private bool _storeLoaded;
     private bool _isMutating;
     private CancellationTokenSource? _cts;
 
@@ -37,6 +40,10 @@ public partial class DriversView : UserControl
 
         _activeTab = tag;
         InstallUpdatesBtn.Visibility = tag == "Updates" ? Visibility.Visible : Visibility.Collapsed;
+        RescanBtn.Visibility = tag == "Store" ? Visibility.Collapsed : Visibility.Visible;
+        SelectOldDriversBtn.Visibility = tag == "Store" ? Visibility.Visible : Visibility.Collapsed;
+        ClearOldDriversBtn.Visibility = tag == "Store" ? Visibility.Visible : Visibility.Collapsed;
+        DeleteDriversBtn.Visibility = tag == "Store" ? Visibility.Visible : Visibility.Collapsed;
         RenderActiveTab();
 
         // Auto-load each tab on first open without extra clicks
@@ -46,14 +53,43 @@ public partial class DriversView : UserControl
             await ScanDevicesAsync(onlyProblems: false);
         else if (tag == "Updates" && !_updatesLoaded)
             await SearchUpdatesAsync();
+        else if (tag == "Store" && !_storeLoaded)
+            await ScanDriverStoreAsync();
     }
 
     private void RenderActiveTab()
     {
         DevicesList.Visibility = Visibility.Collapsed;
         UpdatesList.Visibility = Visibility.Collapsed;
+        DriverStoreList.Visibility = Visibility.Collapsed;
         EmptyText.Visibility = Visibility.Collapsed;
         FixAllBtn.Visibility = _activeTab == "Problems" && _problemDevices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_activeTab == "Store")
+        {
+            int oldCount = _storePackages.Count(p => p.IsSuperseded && !p.InUse);
+            long oldBytes = _storePackages.Where(p => p.IsSuperseded && !p.InUse).Sum(p => p.SizeBytes);
+            TabStore.Content = oldCount > 0 ? $"Старые копии ({oldCount})" : "Старые копии";
+            SubtitleText.Text = _storeLoaded
+                ? (oldCount > 0
+                    ? $"Пакетов: {_storePackages.Count} · устаревших: {oldCount} ({PortablePaths.FormatBytes(oldBytes)})"
+                    : $"Пакетов: {_storePackages.Count} · устаревших копий нет")
+                : "Чтение хранилища драйверов...";
+
+            if (_storePackages.Count == 0)
+            {
+                EmptyText.Visibility = Visibility.Visible;
+                EmptyText.Text = _storeLoaded ? "Сторонних пакетов драйверов не найдено." : "Загрузка...";
+            }
+            else
+            {
+                DriverStoreList.ItemsSource = null;
+                DriverStoreList.ItemsSource = _storePackages;
+                DriverStoreList.Visibility = Visibility.Visible;
+            }
+            UpdateDeleteDriversButton();
+            return;
+        }
 
         if (_activeTab == "Updates")
         {
@@ -103,8 +139,120 @@ public partial class DriversView : UserControl
     {
         if (_activeTab == "Updates")
             await SearchUpdatesAsync();
+        else if (_activeTab == "Store")
+            await ScanDriverStoreAsync();
         else
             await ScanDevicesAsync(_activeTab == "Problems");
+    }
+
+    private async Task ScanDriverStoreAsync()
+    {
+        CancelRunning();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        ShowBusy("Сканирование сохранённых копий драйверов...");
+
+        try
+        {
+            var (packages, error) = await _main.Services.Drivers.ScanDriverStoreAsync(cts.Token);
+            if (!ReferenceEquals(_cts, cts)) return;
+
+            _storePackages = packages;
+            _storeLoaded = string.IsNullOrEmpty(error);
+            RenderActiveTab();
+            if (!string.IsNullOrEmpty(error))
+                _main.ShowToast(error);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_cts, cts)) HideBusy();
+        }
+    }
+
+    private void SelectOldDrivers_Click(object sender, RoutedEventArgs e)
+    {
+        int count = 0;
+        foreach (var p in _storePackages)
+        {
+            bool pick = p.IsSuperseded && !p.InUse;
+            p.IsSelected = pick;
+            if (pick) count++;
+        }
+        DriverStoreList.Items.Refresh();
+        UpdateDeleteDriversButton();
+        if (count == 0)
+            _main.ShowToast("Устаревших копий драйверов не найдено.");
+    }
+
+    private void ClearOldDrivers_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var p in _storePackages) p.IsSelected = false;
+        DriverStoreList.Items.Refresh();
+        UpdateDeleteDriversButton();
+    }
+
+    private void StoreCheck_Click(object sender, RoutedEventArgs e) => UpdateDeleteDriversButton();
+
+    private void UpdateDeleteDriversButton()
+    {
+        var selected = _storePackages.Where(p => p.IsSelected && p.CanDelete).ToList();
+        long size = selected.Sum(p => p.SizeBytes);
+        DeleteDriversBtn.IsEnabled = selected.Count > 0 && !_isMutating;
+        DeleteDriversBtn.Content = selected.Count > 0
+            ? $"Удалить ({selected.Count} · {PortablePaths.FormatBytes(size)})"
+            : "Удалить выбранные";
+    }
+
+    private async void DeleteDrivers_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isMutating) return;
+        var selected = _storePackages.Where(p => p.IsSelected && p.CanDelete).ToList();
+        if (selected.Count == 0) return;
+
+        if (!Win32Interop.IsElevated())
+        {
+            _main.PromptAndRelaunchAsAdmin("Для удаления старых копий драйверов нужны права администратора.");
+            return;
+        }
+
+        long totalBytes = selected.Sum(p => p.SizeBytes);
+        var listPreview = string.Join("\n", selected.Select(p => $"• {p.OriginalName} ({p.PublishedName}) — {p.VersionText} · {p.SizeFormatted}"));
+        if (!ConfirmDialog.Ask(
+                _main,
+                "Удалить выбранные копии драйверов?",
+                $"Будет удалено пакетов: {selected.Count} ({PortablePaths.FormatBytes(totalBytes)}). Активные драйверы устройств не затрагиваются.\n\n{listPreview}",
+                "Удалить копии",
+                isDanger: true))
+        {
+            return;
+        }
+
+        CancelRunning();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        _isMutating = true;
+        UpdateDeleteDriversButton();
+        ShowBusy("Удаление старых копий драйверов...");
+        var progress = new Progress<string>(msg => StatusText.Text = msg);
+
+        try
+        {
+            var res = await _main.Services.Drivers.DeleteDriverPackagesAsync(selected, progress, cts.Token);
+            if (ReferenceEquals(_cts, cts)) HideBusy();
+            _main.ShowToast(res.Message);
+            _isMutating = false;
+            await ScanDriverStoreAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            if (ReferenceEquals(_cts, cts)) HideBusy();
+        }
+        finally
+        {
+            _isMutating = false;
+            UpdateDeleteDriversButton();
+        }
     }
 
     private async Task ScanDevicesAsync(bool onlyProblems)

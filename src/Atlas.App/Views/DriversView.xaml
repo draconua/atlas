@@ -34,9 +34,10 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <WrapPanel Grid.Column="0" VerticalAlignment="Center">
-                <RadioButton x:Name="TabProblems" Content="Проблемные" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" IsChecked="True" Checked="Tab_Changed" Tag="Problems"/>
-                <RadioButton x:Name="TabAll" Content="Все устройства" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" Checked="Tab_Changed" Tag="All"/>
-                <RadioButton x:Name="TabUpdates" Content="Обновления" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" Checked="Tab_Changed" Tag="Updates"/>
+                <RadioButton x:Name="TabProblems" Content="Проблемные" Style="{StaticResource SubTabButton}" Padding="9,5" GroupName="DrvTabs" IsChecked="True" Checked="Tab_Changed" Tag="Problems"/>
+                <RadioButton x:Name="TabAll" Content="Все устройства" Style="{StaticResource SubTabButton}" Padding="9,5" GroupName="DrvTabs" Checked="Tab_Changed" Tag="All"/>
+                <RadioButton x:Name="TabUpdates" Content="Обновления" Style="{StaticResource SubTabButton}" Padding="9,5" GroupName="DrvTabs" Checked="Tab_Changed" Tag="Updates"/>
+                <RadioButton x:Name="TabStore" Content="Старые копии" Style="{StaticResource SubTabButton}" Padding="9,5" GroupName="DrvTabs" Checked="Tab_Changed" Tag="Store"/>
             </WrapPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="Установить .inf" Style="{StaticResource SecondaryButton}" Padding="10,5" FontSize="12" Margin="0,0,6,0" Click="InstallInf_Click"/>
@@ -144,12 +145,95 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
+
+                <ListBox x:Name="DriverStoreList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Visibility="Collapsed"
+                         ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="95"/>
+                                    <ColumnDefinition Width="85"/>
+                                </Grid.ColumnDefinitions>
+                                <CheckBox Grid.Column="0"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          IsEnabled="{Binding CanDelete}"
+                                          VerticalAlignment="Center"
+                                          Margin="0,0,10,0"
+                                          Click="StoreCheck_Click"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding OriginalName}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                        <Border Background="{StaticResource BgElevatedBrush}" CornerRadius="3" Padding="5,1" Margin="8,0,0,0">
+                                            <TextBlock Text="{Binding PublishedName}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <Border Grid.Column="2" CornerRadius="3" Padding="7,2" VerticalAlignment="Center" Margin="6,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{StaticResource BgElevatedBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding InUse}" Value="True">
+                                                    <Setter Property="Background" Value="#25342B"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsSuperseded}" Value="True">
+                                                    <Setter Property="Background" Value="#3D3122"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding StatusLabel}" FontSize="10.5">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding InUse}" Value="True">
+                                                        <Setter Property="Foreground" Value="#8DC49E"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsSuperseded}" Value="True">
+                                                        <Setter Property="Foreground" Value="#E3BA82"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                                <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="4,0">
+                                    <TextBlock Text="{Binding VersionText}" FontSize="11.5" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular"/>
+                                    <TextBlock Text="{Binding DateFormatted}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Right"/>
+                                </StackPanel>
+                                <TextBlock Grid.Column="4" Text="{Binding SizeFormatted}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
             </Grid>
         </Border>
 
         <Grid Grid.Row="4" Margin="0,10,0,0">
-            <Button x:Name="RescanBtn" Content="Перепроверить оборудование" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Click="Rescan_Click"/>
-            <Button x:Name="InstallUpdatesBtn" Content="Установить выбранные" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" Visibility="Collapsed" IsEnabled="False" Click="InstallUpdates_Click"/>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="RescanBtn" Content="Перепроверить оборудование" Style="{StaticResource SecondaryButton}" Click="Rescan_Click"/>
+                <Button x:Name="SelectOldDriversBtn" Content="Выбрать устаревшие" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="SelectOldDrivers_Click"/>
+                <Button x:Name="ClearOldDriversBtn" Content="Снять выбор" Style="{StaticResource GhostButton}" Visibility="Collapsed" Click="ClearOldDrivers_Click"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="InstallUpdatesBtn" Content="Установить выбранные" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" IsEnabled="False" Click="InstallUpdates_Click"/>
+                <Button x:Name="DeleteDriversBtn" Content="Удалить выбранные" Style="{StaticResource DangerButton}" Visibility="Collapsed" IsEnabled="False" Click="DeleteDrivers_Click"/>
+            </StackPanel>
         </Grid>
     </Grid>
 </UserControl>

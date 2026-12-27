@@ -36,10 +36,33 @@ public sealed class ProgramRowVm
     }
 }
 
+public sealed class PresetRowVm
+{
+    public AppPresetItem Item { get; }
+    public string Name => Item.Name;
+    public string Category => Item.Category;
+    public string IdLine => $"{Item.Id} · {Item.Source}";
+    public bool IsSelected
+    {
+        get => Item.IsSelected;
+        set => Item.IsSelected = value;
+    }
+    public string StatusText => Item.StatusText;
+    public Visibility InstalledBadgeVisibility => Item.IsInstalled ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility StatusVisibility => !string.IsNullOrWhiteSpace(Item.StatusText) ? Visibility.Visible : Visibility.Collapsed;
+
+    public PresetRowVm(AppPresetItem item) => Item = item;
+}
+
 public partial class ProgramsView : UserControl
 {
     private readonly MainWindow _main;
     private List<ProgramRowVm> _allPrograms = [];
+    private List<PresetRowVm> _presetRows = [];
+    private bool _presetLoaded;
+    private bool _installedCheckSucceeded;
+    private bool _showingCatalogSearch;
+    private bool _isInstalling;
     private InstalledProgram? _selected;
     private bool _selectedIsUninstalled;
     private bool _isOrphanScanCard;
@@ -47,6 +70,9 @@ public partial class ProgramsView : UserControl
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _sizeCts;
     private CancellationTokenSource? _leftoverCts;
+    private CancellationTokenSource? _wingetCheckCts;
+    private CancellationTokenSource? _wingetSearchCts;
+    private CancellationTokenSource? _wingetInstallCts;
     private int _selectionGeneration;
     private bool _isUninstalling;
     private bool _suppressSelectionClear;
@@ -187,8 +213,26 @@ public partial class ProgramsView : UserControl
 
     private void ApplyFilter()
     {
+        bool isInstallTab = FilterInstall.IsChecked == true;
         bool isUninstalledTab = FilterUninstalled.IsChecked == true;
+
+        BatchModeToggle.Visibility = isInstallTab ? Visibility.Collapsed : Visibility.Visible;
+        SearchSortBar.Visibility = isInstallTab ? Visibility.Collapsed : Visibility.Visible;
+        SplitViewGrid.Visibility = isInstallTab ? Visibility.Collapsed : Visibility.Visible;
+        InstallPanel.Visibility = isInstallTab ? Visibility.Visible : Visibility.Collapsed;
         ManualLeftoverBar.Visibility = isUninstalledTab ? Visibility.Visible : Visibility.Collapsed;
+        if (isInstallTab)
+        {
+            BatchBar.Visibility = Visibility.Collapsed;
+            SubtitleText.Text = "Пакетная установка программ через Winget (набор хранится в data/)";
+            if (!_presetLoaded) _ = LoadPresetTabAsync();
+            return;
+        }
+        else if (BatchModeToggle.IsChecked == true)
+        {
+            BatchBar.Visibility = Visibility.Visible;
+        }
+
         SortCombo.IsEnabled = !isUninstalledTab;
         UpdateUninstalledTabLabel();
 
@@ -257,7 +301,305 @@ public partial class ProgramsView : UserControl
         ApplyFilter();
     }
 
-    private void Refresh_Click(object sender, RoutedEventArgs e) => _ = LoadProgramsAsync();
+    private void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        if (FilterInstall.IsChecked == true) _ = LoadPresetTabAsync();
+        else _ = LoadProgramsAsync();
+    }
+
+    private async Task LoadPresetTabAsync()
+    {
+        var items = _main.Services.Winget.LoadPreset();
+        _presetRows = items.Select(i => new PresetRowVm(i)).ToList();
+        PresetList.ItemsSource = _presetRows;
+        _presetLoaded = true;
+        _installedCheckSucceeded = false;
+        SelectMissingBtn.IsEnabled = false;
+        UpdateInstallFooter();
+
+        try { _wingetCheckCts?.Cancel(); } catch { }
+        var cts = new CancellationTokenSource();
+        _wingetCheckCts = cts;
+
+        // Keep preset list readable and interactive while checking installed status in background
+        InstallFooterText.Text = $"В наборе: {_presetRows.Count} · проверка установленных программ...";
+        if (!_isInstalling)
+        {
+            InstallProgressBar.IsIndeterminate = true;
+            InstallProgressBar.Visibility = Visibility.Visible;
+        }
+        try
+        {
+            var (installed, error) = await _main.Services.Winget.GetInstalledPackageIdsAsync(cts.Token);
+            if (!ReferenceEquals(_wingetCheckCts, cts)) return;
+
+            if (!string.IsNullOrEmpty(error))
+            {
+                _installedCheckSucceeded = false;
+                SelectMissingBtn.IsEnabled = false;
+                _main.ShowToast(error);
+            }
+            else
+            {
+                _installedCheckSucceeded = true;
+                SelectMissingBtn.IsEnabled = true;
+                foreach (var r in _presetRows)
+                    r.Item.IsInstalled = installed.Contains(r.Item.Id);
+                PresetList.Items.Refresh();
+            }
+            UpdateInstallFooter();
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_wingetCheckCts, cts))
+            {
+                _wingetCheckCts = null;
+                if (!_isInstalling)
+                {
+                    InstallProgressBar.IsIndeterminate = false;
+                    InstallProgressBar.Visibility = Visibility.Collapsed;
+                }
+                UpdateInstallFooter();
+            }
+        }
+    }
+
+    private void PresetCheck_Click(object sender, RoutedEventArgs e)
+    {
+        _main.Services.Winget.SavePreset(_presetRows.Select(r => r.Item).ToList());
+        UpdateInstallFooter();
+    }
+
+    private void SelectMissing_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_installedCheckSucceeded)
+        {
+            _main.ShowToast("Сначала дождитесь успешной проверки установленных программ.");
+            return;
+        }
+        int picked = 0;
+        foreach (var r in _presetRows)
+        {
+            r.Item.IsSelected = !r.Item.IsInstalled;
+            if (r.Item.IsSelected) picked++;
+        }
+        _main.Services.Winget.SavePreset(_presetRows.Select(r => r.Item).ToList());
+        PresetList.Items.Refresh();
+        UpdateInstallFooter();
+        if (picked == 0)
+            _main.ShowToast("Все программы из набора уже установлены на этом ПК.");
+    }
+
+    private void ClearPresetSelection_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var r in _presetRows) r.Item.IsSelected = false;
+        _main.Services.Winget.SavePreset(_presetRows.Select(r => r.Item).ToList());
+        PresetList.Items.Refresh();
+        UpdateInstallFooter();
+    }
+
+    private void RemoveFromPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not PresetRowVm vm) return;
+        _presetRows.Remove(vm);
+        _main.Services.Winget.SavePreset(_presetRows.Select(r => r.Item).ToList());
+        PresetList.ItemsSource = null;
+        PresetList.ItemsSource = _presetRows;
+        UpdateInstallFooter();
+        _main.ShowToast($"Убрано из набора: {vm.Name}");
+    }
+
+    private async void CapturePc_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isInstalling) return;
+        CapturePcBtn.IsEnabled = false;
+        InstallBusyText.Text = "Чтение установленных программ с этого ПК...";
+        InstallBusyOverlay.Visibility = Visibility.Visible;
+        try
+        {
+            var (added, error) = await _main.Services.Winget.CaptureCurrentPcPresetAsync();
+            if (!string.IsNullOrEmpty(error))
+            {
+                _main.ShowToast(error);
+            }
+            else
+            {
+                _main.ShowToast(added.Count > 0
+                    ? $"Набор обновлён: добавлено новых программ ({added.Count})."
+                    : "Набор уже содержит все найденные программы этого ПК.");
+                _showingCatalogSearch = false;
+                ToggleCatalogView(false);
+                await LoadPresetTabAsync();
+            }
+        }
+        finally
+        {
+            InstallBusyOverlay.Visibility = Visibility.Collapsed;
+            CapturePcBtn.IsEnabled = true;
+        }
+    }
+
+    private void CatalogSearchBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _ = RunCatalogSearchAsync();
+            e.Handled = true;
+        }
+    }
+
+    private void CatalogSearch_Click(object sender, RoutedEventArgs e) => _ = RunCatalogSearchAsync();
+
+    private async Task RunCatalogSearchAsync()
+    {
+        var query = (CatalogSearchBox.Text ?? "").Trim();
+        if (query.Length < 2)
+        {
+            _main.ShowToast("Введите минимум 2 символа для поиска.");
+            return;
+        }
+
+        try { _wingetSearchCts?.Cancel(); } catch { }
+        var cts = new CancellationTokenSource();
+        _wingetSearchCts = cts;
+
+        InstallBusyText.Text = $"Поиск «{query}» в каталоге Winget...";
+        InstallBusyOverlay.Visibility = Visibility.Visible;
+        ToggleCatalogView(true);
+        try
+        {
+            var (results, error) = await _main.Services.Winget.SearchCatalogAsync(query, cts.Token);
+            if (!ReferenceEquals(_wingetSearchCts, cts)) return;
+
+            CatalogResultsList.ItemsSource = results;
+            InstallEmptyText.Text = results.Count == 0 ? (error ?? "В каталоге Winget ничего не найдено.") : "";
+            InstallEmptyText.Visibility = results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (!string.IsNullOrEmpty(error)) _main.ShowToast(error);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_wingetSearchCts, cts))
+            {
+                _wingetSearchCts = null;
+                InstallBusyOverlay.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void BackToPreset_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleCatalogView(false);
+        InstallEmptyText.Visibility = Visibility.Collapsed;
+    }
+
+    private void ToggleCatalogView(bool showingCatalog)
+    {
+        _showingCatalogSearch = showingCatalog;
+        PresetList.Visibility = showingCatalog ? Visibility.Collapsed : Visibility.Visible;
+        CatalogResultsList.Visibility = showingCatalog ? Visibility.Visible : Visibility.Collapsed;
+        BackToPresetBtn.Visibility = showingCatalog ? Visibility.Visible : Visibility.Collapsed;
+        UpdateInstallFooter();
+    }
+
+    private void AddCatalogToPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not WingetCatalogEntry entry) return;
+        if (_presetRows.Any(r => string.Equals(r.Item.Id, entry.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            _main.ShowToast($"«{entry.Name}» уже есть в вашем наборе.");
+            return;
+        }
+
+        var item = new AppPresetItem
+        {
+            Id = entry.Id,
+            Name = entry.Name,
+            Category = "Добавленные",
+            Source = entry.Source.ToLowerInvariant(),
+            IsSelected = true
+        };
+        _presetRows.Insert(0, new PresetRowVm(item));
+        _main.Services.Winget.SavePreset(_presetRows.Select(r => r.Item).ToList());
+        PresetList.ItemsSource = null;
+        PresetList.ItemsSource = _presetRows;
+        _main.ShowToast($"Добавлено в набор: {entry.Name}");
+        UpdateInstallFooter();
+    }
+
+    private void UpdateInstallFooter()
+    {
+        int selected = _presetRows.Count(r => r.Item.IsSelected);
+        int installed = _presetRows.Count(r => r.Item.IsInstalled);
+        StartInstallBtn.IsEnabled = !_isInstalling && !_showingCatalogSearch && selected > 0;
+        StartInstallBtn.Content = selected > 0 ? $"Установить ({selected})" : "Установить выбранные";
+
+        if (!_isInstalling)
+        {
+            InstallFooterText.Text = _showingCatalogSearch
+                ? "Добавляйте найденные программы кнопкой «+ В набор»"
+                : $"В наборе: {_presetRows.Count} · уже установлено: {installed} · выбрано: {selected}";
+        }
+    }
+
+    private async void StartInstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isInstalling) return;
+        var targets = _presetRows.Where(r => r.Item.IsSelected).Select(r => r.Item).ToList();
+        if (targets.Count == 0) return;
+
+        var preview = string.Join("\n", targets.Select(t => $"• {t.Name} ({t.Id})"));
+        if (!ConfirmDialog.Ask(
+                _main,
+                "Установить выбранные программы?",
+                $"Atlas по очереди скачает и установит {targets.Count} программ через официальный установщик Windows (Winget):\n\n{preview}",
+                "Начать установку"))
+        {
+            return;
+        }
+
+        try { _wingetInstallCts?.Cancel(); } catch { }
+        var cts = new CancellationTokenSource();
+        _wingetInstallCts = cts;
+        _isInstalling = true;
+        StopInstallBtn.Visibility = Visibility.Visible;
+        StartInstallBtn.IsEnabled = false;
+        CapturePcBtn.IsEnabled = false;
+        InstallProgressBar.IsIndeterminate = false;
+        InstallProgressBar.Visibility = Visibility.Visible;
+        InstallProgressBar.Maximum = targets.Count;
+        InstallProgressBar.Value = 0;
+
+        var progress = new Progress<WingetInstallProgress>(p =>
+        {
+            InstallFooterText.Text = $"({p.CurrentIndex}/{p.TotalCount}) {p.CurrentAppName} — {p.StateLabel}";
+            InstallProgressBar.Value = p.Success || p.StateLabel.StartsWith("Ошибка") ? p.CurrentIndex : Math.Max(0, p.CurrentIndex - 0.5);
+            PresetList.Items.Refresh();
+        });
+
+        try
+        {
+            var res = await _main.Services.Winget.InstallPackagesAsync(targets, progress, cts.Token);
+            _main.ShowToast(res.Message);
+            InstallFooterText.Text = res.Message;
+        }
+        finally
+        {
+            _isInstalling = false;
+            _wingetInstallCts = null;
+            StopInstallBtn.Visibility = Visibility.Collapsed;
+            InstallProgressBar.Visibility = Visibility.Collapsed;
+            CapturePcBtn.IsEnabled = true;
+            PresetList.Items.Refresh();
+            UpdateInstallFooter();
+        }
+    }
+
+    private void StopInstall_Click(object sender, RoutedEventArgs e)
+    {
+        try { _wingetInstallCts?.Cancel(); } catch { }
+    }
 
     private void BatchMode_Changed(object sender, RoutedEventArgs e)
     {
@@ -1014,5 +1356,8 @@ public partial class ProgramsView : UserControl
         try { _loadCts?.Cancel(); } catch { }
         try { _sizeCts?.Cancel(); } catch { }
         try { _leftoverCts?.Cancel(); } catch { }
+        try { _wingetCheckCts?.Cancel(); } catch { }
+        try { _wingetSearchCts?.Cancel(); } catch { }
+        try { _wingetInstallCts?.Cancel(); } catch { }
     }
 }

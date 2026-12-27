@@ -1,5 +1,6 @@
-using Atlas.Core.Safety;
+using Atlas.Core.Native;
 using Atlas.Core.Treemap;
+using System.Collections.Concurrent;
 using System.IO;
 
 namespace Atlas.Core.Services;
@@ -26,9 +27,18 @@ public sealed record TreemapScanProgress(
     bool WasCanceled
 );
 
+public sealed record CategoryBreakdownEntry(
+    SpaceCategory Category,
+    string Label,
+    long SizeBytes,
+    long FileCount,
+    double Percent
+);
+
 /// <summary>
-/// Progressive background disk scanner that skips NTFS reparse points/junctions
-/// and emits throttled immutable snapshots so the UI renders SpaceSniffer-style live blocks.
+/// High-speed multi-threaded disk scanner built on Win32 FindFirstFileExW (FindExInfoBasic + LARGE_FETCH).
+/// Skips NTFS reparse points/junctions, never hydrates cloud placeholders, and emits throttled
+/// immutable snapshots so the UI renders SpaceSniffer-style live blocks.
 /// </summary>
 public sealed class TreemapService
 {
@@ -55,6 +65,46 @@ public sealed class TreemapService
             catch { }
         }
         return list;
+    }
+
+    public static List<CategoryBreakdownEntry> ComputeCategoryBreakdown(TreemapNode? root)
+    {
+        if (root is null) return [];
+
+        var sizeByCat = new Dictionary<SpaceCategory, long>();
+        var countByCat = new Dictionary<SpaceCategory, long>();
+        long total = 0;
+
+        var stack = new Stack<TreemapNode>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var cur = stack.Pop();
+            if (cur.IsDirectory)
+            {
+                for (int i = 0; i < cur.Children.Count; i++)
+                    stack.Push(cur.Children[i]);
+            }
+            else if (cur.SizeBytes > 0)
+            {
+                var cat = cur.Category == SpaceCategory.Folder ? SpaceCategory.Other : cur.Category;
+                sizeByCat[cat] = sizeByCat.GetValueOrDefault(cat) + cur.SizeBytes;
+                countByCat[cat] = countByCat.GetValueOrDefault(cat) + Math.Max(1, cur.FileCount);
+                total += cur.SizeBytes;
+            }
+        }
+
+        if (total <= 0) return [];
+
+        return sizeByCat
+            .OrderByDescending(kv => kv.Value)
+            .Select(kv => new CategoryBreakdownEntry(
+                Category: kv.Key,
+                Label: TreemapNode.CategoryLabel(kv.Key),
+                SizeBytes: kv.Value,
+                FileCount: countByCat.GetValueOrDefault(kv.Key),
+                Percent: kv.Value * 100.0 / total))
+            .ToList();
     }
 
     public Task<TreemapNode?> ScanAsync(
@@ -92,7 +142,7 @@ public sealed class TreemapService
                 try
                 {
                     long now = Environment.TickCount64;
-                    if (!force && now - lastEmit < 220) return;
+                    if (!force && now - lastEmit < 200) return;
                     lastEmit = now;
 
                     TreemapNode snapshot;
@@ -114,142 +164,137 @@ public sealed class TreemapService
                 }
             }
 
+            bool wasCanceled = false;
+            var queue = new ConcurrentQueue<(string Path, TreemapNode Node)>();
+            queue.Enqueue((normalized, rootNode));
+            int pendingWork = 1;
+            using var doneSignal = new ManualResetEventSlim(false);
+
+            int workerCount = Math.Clamp(Environment.ProcessorCount, 4, 12);
+            var tasks = new Task[workerCount];
+
+            for (int w = 0; w < workerCount; w++)
+            {
+                tasks[w] = Task.Run(() =>
+                {
+                    while (!ct.IsCancellationRequested && !doneSignal.IsSet)
+                    {
+                        if (!queue.TryDequeue(out var work))
+                        {
+                            if (Volatile.Read(ref pendingWork) <= 0)
+                            {
+                                doneSignal.Set();
+                                break;
+                            }
+                            Thread.Sleep(1);
+                            continue;
+                        }
+
+                        try
+                        {
+                            ProcessDirectory(work.Path, work.Node);
+                        }
+                        finally
+                        {
+                            if (Interlocked.Decrement(ref pendingWork) == 0)
+                                doneSignal.Set();
+                        }
+                    }
+                }, CancellationToken.None);
+            }
+
+            void ProcessDirectory(string dirPath, TreemapNode node)
+            {
+                if (ct.IsCancellationRequested) return;
+                Interlocked.Increment(ref scannedFolders);
+                Volatile.Write(ref currentPath, dirPath);
+
+                var entries = FastDirectoryScanner.EnumerateChildren(dirPath);
+                if (entries.Count == 0) return;
+
+                var localFiles = new List<TreemapNode>(entries.Count);
+                var localDirs = new List<(string Path, TreemapNode Node)>();
+                long filesBytes = 0;
+
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    var e = entries[i];
+                    if (e.IsDirectory)
+                    {
+                        localDirs.Add((e.FullPath, new TreemapNode
+                        {
+                            Name = e.Name,
+                            FullPath = e.FullPath,
+                            IsDirectory = true,
+                            Category = SpaceCategory.Folder,
+                            LastModified = e.LastWriteTime,
+                            Parent = node
+                        }));
+                    }
+                    else
+                    {
+                        // Do not hydrate cloud-only placeholders; treat their logical size safely
+                        long len = e.SizeBytes;
+                        filesBytes += len;
+                        localFiles.Add(new TreemapNode
+                        {
+                            Name = e.Name,
+                            FullPath = e.FullPath,
+                            SizeBytes = len,
+                            FileCount = 1,
+                            IsDirectory = false,
+                            Category = TreemapNode.ClassifyExtension(e.Name),
+                            LastModified = e.LastWriteTime,
+                            Parent = node
+                        });
+                    }
+                }
+
+                if (localFiles.Count > 0)
+                {
+                    Interlocked.Add(ref scannedFiles, localFiles.Count);
+                    Interlocked.Add(ref totalBytes, filesBytes);
+                }
+
+                lock (sync)
+                {
+                    if (localFiles.Count > 0)
+                        node.Children.AddRange(localFiles);
+                    for (int i = 0; i < localDirs.Count; i++)
+                        node.Children.Add(localDirs[i].Node);
+                    PropagateSize(node, filesBytes, localFiles.Count);
+                }
+
+                if (!ct.IsCancellationRequested && localDirs.Count > 0)
+                {
+                    Interlocked.Add(ref pendingWork, localDirs.Count);
+                    for (int i = 0; i < localDirs.Count; i++)
+                        queue.Enqueue(localDirs[i]);
+                }
+
+                MaybeEmit();
+            }
+
             try
             {
-                ScanDirectory(normalized, rootNode, depth: 0, () => Interlocked.Increment(ref scannedFiles), () => Interlocked.Increment(ref scannedFolders), b => Interlocked.Add(ref totalBytes, b), p => currentPath = p, sync, () => MaybeEmit(), ct);
-                lock (sync)
-                {
-                    SortTree(rootNode);
-                }
-                MaybeEmit(force: true, complete: true, canceled: false);
-                return rootNode;
+                // Wake up and finish cleanly on cancellation
+                using var reg = ct.Register(() => doneSignal.Set());
+                Task.WaitAll(tasks);
+                wasCanceled = ct.IsCancellationRequested;
             }
-            catch (OperationCanceledException)
+            catch
             {
-                lock (sync)
-                {
-                    SortTree(rootNode);
-                }
-                MaybeEmit(force: true, complete: true, canceled: true);
-                return rootNode;
+                wasCanceled = true;
             }
+
+            lock (sync)
+            {
+                SortTree(rootNode);
+            }
+            MaybeEmit(force: true, complete: true, canceled: wasCanceled);
+            return rootNode;
         }, CancellationToken.None);
-    }
-
-    private static void ScanDirectory(
-        string dirPath,
-        TreemapNode node,
-        int depth,
-        Action incFile,
-        Action incFolder,
-        Action<long> addBytes,
-        Action<string> setCurrentPath,
-        object sync,
-        Action maybeEmit,
-        CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        incFolder();
-        setCurrentPath(dirPath);
-
-        string[]? entries = null;
-        try
-        {
-            var opts = new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint,
-                RecurseSubdirectories = false,
-                ReturnSpecialDirectories = false
-            };
-            entries = Directory.GetFileSystemEntries(dirPath, "*", opts);
-        }
-        catch
-        {
-            return;
-        }
-
-        var localFiles = new List<TreemapNode>();
-        var localDirs = new List<(string Path, TreemapNode Node)>();
-
-        foreach (var entry in entries)
-        {
-            ct.ThrowIfCancellationRequested();
-            try
-            {
-                var attrs = File.GetAttributes(entry);
-                if ((attrs & FileAttributes.ReparsePoint) != 0)
-                    continue;
-
-                if ((attrs & FileAttributes.Directory) != 0)
-                {
-                    var childDir = new TreemapNode
-                    {
-                        Name = Path.GetFileName(entry),
-                        FullPath = entry,
-                        IsDirectory = true,
-                        Category = SpaceCategory.Folder,
-                        Parent = node
-                    };
-                    localDirs.Add((entry, childDir));
-                }
-                else
-                {
-                    var fi = new FileInfo(entry);
-                    long len = fi.Length;
-                    incFile();
-                    addBytes(len);
-
-                    var fileNode = new TreemapNode
-                    {
-                        Name = fi.Name,
-                        FullPath = entry,
-                        SizeBytes = len,
-                        FileCount = 1,
-                        IsDirectory = false,
-                        Category = TreemapNode.ClassifyExtension(fi.Name),
-                        LastModified = fi.LastWriteTime,
-                        Parent = node
-                    };
-                    localFiles.Add(fileNode);
-                }
-            }
-            catch { }
-        }
-
-        long filesBytes = 0;
-        foreach (var f in localFiles) filesBytes += f.SizeBytes;
-
-        lock (sync)
-        {
-            node.Children.AddRange(localFiles);
-            foreach (var d in localDirs) node.Children.Add(d.Node);
-            PropagateSize(node, filesBytes, localFiles.Count);
-        }
-        maybeEmit();
-
-        if (depth == 0 && localDirs.Count > 1)
-        {
-            // Scan top-level subfolders in parallel for SpaceSniffer-like speed
-            Parallel.ForEach(
-                localDirs,
-                new ParallelOptions
-                {
-                    MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 6),
-                    CancellationToken = ct
-                },
-                item =>
-                {
-                    ScanDirectory(item.Path, item.Node, depth + 1, incFile, incFolder, addBytes, setCurrentPath, sync, maybeEmit, ct);
-                });
-        }
-        else
-        {
-            foreach (var (subPath, subNode) in localDirs)
-            {
-                ScanDirectory(subPath, subNode, depth + 1, incFile, incFolder, addBytes, setCurrentPath, sync, maybeEmit, ct);
-            }
-        }
     }
 
     private static void PropagateSize(TreemapNode node, long addBytes, long addFiles)
@@ -269,7 +314,6 @@ public sealed class TreemapService
         var children = new List<TreemapNode>();
         if (currentDepth < maxDepth && source.Children.Count > 0)
         {
-            // Take top 60 children by size for smooth live snapshot rendering
             foreach (var c in source.Children.OrderByDescending(x => x.SizeBytes).Take(60))
             {
                 if (c.SizeBytes <= 0) continue;
@@ -285,7 +329,6 @@ public sealed class TreemapService
     {
         if (node.Children.Count == 0) return;
         node.Children.Sort((a, b) => b.SizeBytes.CompareTo(a.SizeBytes));
-        // Trim empty zero-byte leaf directories only? Keep them if small, sort descending.
         foreach (var child in node.Children)
         {
             if (child.IsDirectory) SortTree(child);

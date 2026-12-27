@@ -1,8 +1,12 @@
 using Atlas.Core.Native;
 using Atlas.Core.Storage;
 using Microsoft.Win32;
+using System.Diagnostics;
 using System.IO;
+using System.Management;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Atlas.Core.Services;
 
@@ -37,6 +41,40 @@ public sealed class ScheduledTaskItem
     public string ExecutablePath { get; init; } = "";
     public string TriggerLabel { get; init; } = "";
     public bool IsEnabled { get; set; }
+}
+
+public sealed class ServiceEntryItem
+{
+    public string ServiceName { get; init; } = "";
+    public string DisplayName { get; init; } = "";
+    public string Description { get; init; } = "";
+    public string BinaryPath { get; init; } = "";
+    public string ExecutablePath { get; init; } = "";
+    public string CompanyName { get; init; } = "";
+    public string StartMode { get; set; } = ""; // Auto, DelayedAuto, Manual, Disabled
+    public string State { get; set; } = "";     // Running, Stopped, etc.
+    public bool IsMicrosoft { get; init; }
+
+    public bool IsAutoStart => StartMode is "Auto" or "DelayedAuto";
+    public bool IsRunning => string.Equals(State, "Running", StringComparison.OrdinalIgnoreCase);
+    public bool CanToggle => !IsMicrosoft;
+    public string StartModeLabel => StartMode switch
+    {
+        "Auto" => "Авто",
+        "DelayedAuto" => "Отложенный авто",
+        "Manual" => "Вручную",
+        "Disabled" => "Отключена",
+        _ => StartMode
+    };
+    public string StateLabel => State switch
+    {
+        "Running" => "Работает",
+        "Stopped" => "Остановлена",
+        "Start Pending" => "Запускается",
+        "Stop Pending" => "Останавливается",
+        _ => State
+    };
+    public string SummaryLine => string.IsNullOrWhiteSpace(CompanyName) ? ExecutablePath : $"{CompanyName} · {ExecutablePath}";
 }
 
 /// <summary>
@@ -488,6 +526,254 @@ public sealed class StartupService
             ReleaseCom(folder);
             ReleaseCom(service);
         }
+    }
+
+    private static readonly Regex ValidServiceNameRegex = new(@"^[A-Za-z0-9._\- ]{1,128}$", RegexOptions.Compiled);
+
+    private static readonly string[] CoreMicrosoftServicePrefixes =
+    [
+        "WinDefend", "SecurityHealthService", "WdNisSvc", "Sense", "mpssvc", "wuauserv",
+        "TrustedInstaller", "RpcSs", "RpcEptMapper", "DcomLaunch", "EventLog", "BFE",
+        "Dhcp", "Dnscache", "Lanman", "Schedule", "PlugPlay", "Power", "ProfSvc",
+        "SamSs", "Winmgmt", "CryptSvc", "BITS", "CoreMessagingRegistrar", "W32Time",
+        "AudioSrv", "AudioEndpointBuilder", "Spooler", "Themes", "Appinfo", "LSM",
+        "Netlogon", "NlaSvc", "nsi", "UserManager", "StateRepository", "WinHttpAutoProxySvc"
+    ];
+
+    public Task<List<ServiceEntryItem>> LoadServicesAsync(CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            var results = new List<ServiceEntryItem>();
+            try
+            {
+                using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                using var searcher = new ManagementObjectSearcher(
+                    "SELECT Name, DisplayName, Description, PathName, StartMode, State, ServiceType FROM Win32_Service");
+
+                foreach (ManagementObject obj in searcher.Get())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    using (obj)
+                    {
+                        var name = obj["Name"]?.ToString()?.Trim() ?? "";
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+
+                        var display = obj["DisplayName"]?.ToString()?.Trim() ?? name;
+                        var desc = obj["Description"]?.ToString()?.Trim() ?? "";
+                        var rawPath = obj["PathName"]?.ToString()?.Trim() ?? "";
+                        var startMode = obj["StartMode"]?.ToString()?.Trim() ?? "Manual";
+                        var state = obj["State"]?.ToString()?.Trim() ?? "";
+
+                        if (string.Equals(startMode, "Auto", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try
+                            {
+                                using var svcKey = hklm.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{name}", writable: false);
+                                if (svcKey?.GetValue("DelayedAutostart") is int delayed && delayed == 1)
+                                    startMode = "DelayedAuto";
+                            }
+                            catch { }
+                        }
+
+                        var (exe, _) = ProgramsService.ParseCommandLine(rawPath);
+                        exe = Environment.ExpandEnvironmentVariables(exe.Trim().Trim('"'));
+
+                        string company = "";
+                        if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+                        {
+                            try { company = (FileVersionInfo.GetVersionInfo(exe).CompanyName ?? "").Trim(); }
+                            catch { }
+                        }
+
+                        bool isMs = IsProtectedMicrosoftService(name, exe, company);
+
+                        results.Add(new ServiceEntryItem
+                        {
+                            ServiceName = name,
+                            DisplayName = display,
+                            Description = desc,
+                            BinaryPath = rawPath,
+                            ExecutablePath = exe,
+                            CompanyName = company,
+                            StartMode = startMode,
+                            State = state,
+                            IsMicrosoft = isMs
+                        });
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { }
+
+            return results
+                .OrderBy(s => s.IsMicrosoft)
+                .ThenByDescending(s => s.IsAutoStart)
+                .ThenBy(s => s.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+        }, ct);
+    }
+
+    internal static bool IsProtectedMicrosoftService(string serviceName, string executablePath, string companyName)
+    {
+        if (string.IsNullOrWhiteSpace(serviceName)) return true;
+
+        foreach (var prefix in CoreMicrosoftServicePrefixes)
+        {
+            if (serviceName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(companyName) &&
+            companyName.Contains("Microsoft", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(executablePath))
+        {
+            var norm = executablePath.Replace('/', '\\');
+            if (Path.GetFileName(norm).Equals("svchost.exe", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\');
+            if (norm.StartsWith(winDir + @"\System32\", StringComparison.OrdinalIgnoreCase) ||
+                norm.StartsWith(winDir + @"\SysWOW64\", StringComparison.OrdinalIgnoreCase) ||
+                norm.StartsWith(winDir + @"\WinSxS\", StringComparison.OrdinalIgnoreCase) ||
+                norm.StartsWith(winDir + @"\servicing\", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool? CheckLiveServiceIsProtected(string serviceName)
+    {
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var svcKey = hklm.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{serviceName}", writable: false);
+            if (svcKey is null) return null;
+
+            var rawPath = svcKey.GetValue("ImagePath")?.ToString()?.Trim() ?? "";
+            var (exe, _) = ProgramsService.ParseCommandLine(rawPath);
+            exe = Environment.ExpandEnvironmentVariables(exe.Trim().Trim('"'));
+
+            string company = "";
+            if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+            {
+                try { company = (FileVersionInfo.GetVersionInfo(exe).CompanyName ?? "").Trim(); }
+                catch { }
+            }
+            return IsProtectedMicrosoftService(serviceName, exe, company);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<OperationResult> SetServiceStartModeAsync(ServiceEntryItem item, bool autoStart, CancellationToken ct = default)
+    {
+        if (item.IsMicrosoft)
+            return new OperationResult(false, "Встроенная служба Windows защищена от изменения.");
+
+        if (!ValidServiceNameRegex.IsMatch(item.ServiceName))
+            return new OperationResult(false, "Некорректное имя службы.");
+
+        if (!Win32Interop.IsElevated())
+            return new OperationResult(false, "Для изменения режима запуска служб нужны права администратора.");
+
+        var liveProtected = CheckLiveServiceIsProtected(item.ServiceName);
+        if (liveProtected is null)
+            return new OperationResult(false, "Не удалось проверить актуальные параметры службы — обновите список.");
+        if (liveProtected.Value)
+            return new OperationResult(false, "Служба относится к компонентам Windows и защищена от изменения.");
+
+        var modeArg = autoStart ? "auto" : "demand";
+        var (exitCode, stdout, stderr) = await RunScAsync(["config", item.ServiceName, "start=", modeArg], ct);
+        if (exitCode == 0)
+        {
+            item.StartMode = autoStart ? "Auto" : "Manual";
+            var action = autoStart ? "Автозапуск включён" : "Переведено в ручной запуск";
+            _journal.Append("Службы", action, item.DisplayName, 0, true, item.ServiceName);
+            return new OperationResult(true, $"Служба «{item.DisplayName}»: {action.ToLowerInvariant()}.");
+        }
+
+        var err = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : stdout.Trim();
+        return new OperationResult(false, $"Не удалось изменить службу «{item.DisplayName}» (код {exitCode}). {err}".Trim());
+    }
+
+    public async Task<OperationResult> StopOrStartServiceAsync(ServiceEntryItem item, bool start, CancellationToken ct = default)
+    {
+        if (item.IsMicrosoft)
+            return new OperationResult(false, "Встроенная служба Windows защищена от изменения.");
+
+        if (!ValidServiceNameRegex.IsMatch(item.ServiceName))
+            return new OperationResult(false, "Некорректное имя службы.");
+
+        if (!Win32Interop.IsElevated())
+            return new OperationResult(false, "Для управления службами нужны права администратора.");
+
+        var liveProtected = CheckLiveServiceIsProtected(item.ServiceName);
+        if (liveProtected is null)
+            return new OperationResult(false, "Не удалось проверить актуальные параметры службы — обновите список.");
+        if (liveProtected.Value)
+            return new OperationResult(false, "Служба относится к компонентам Windows и защищена от изменения.");
+
+        var verb = start ? "start" : "stop";
+        var (exitCode, stdout, stderr) = await RunScAsync([verb, item.ServiceName], ct);
+        if (exitCode == 0)
+        {
+            item.State = start ? "Running" : "Stopped";
+            _journal.Append("Службы", start ? "Запущена" : "Остановлена", item.DisplayName, 0, true, item.ServiceName);
+            return new OperationResult(true, start ? $"Служба «{item.DisplayName}» запущена." : $"Служба «{item.DisplayName}» остановлена.");
+        }
+
+        var err = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : stdout.Trim();
+        return new OperationResult(false, $"Не удалось {(start ? "запустить" : "остановить")} службу «{item.DisplayName}» (код {exitCode}). {err}".Trim());
+    }
+
+    private static Encoding GetOemEncodingSafe()
+    {
+        try
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+        }
+        catch
+        {
+            return Encoding.UTF8;
+        }
+    }
+
+    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunScAsync(string[] arguments, CancellationToken ct)
+    {
+        var scPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "sc.exe");
+        var oemEnc = GetOemEncodingSafe();
+        var psi = new ProcessStartInfo
+        {
+            FileName = scPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = oemEnc,
+            StandardErrorEncoding = oemEnc
+        };
+        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+
+        using var proc = Process.Start(psi);
+        if (proc is null)
+            return (-1, "", "Не удалось запустить sc.exe");
+
+        var outTask = proc.StandardOutput.ReadToEndAsync(ct);
+        var errTask = proc.StandardError.ReadToEndAsync(ct);
+        await Task.WhenAll(outTask, errTask);
+        await proc.WaitForExitAsync(ct);
+        return (proc.ExitCode, outTask.Result, errTask.Result);
     }
 
     private static void ReleaseCom(object? obj)

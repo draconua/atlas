@@ -24,7 +24,7 @@
                            FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <ToggleButton x:Name="TopListToggle" Content="Топ-20" Style="{StaticResource CompactToggleButton}" Margin="0,0,8,0" Checked="TopListToggle_Changed" Unchecked="TopListToggle_Changed"/>
+                <ToggleButton x:Name="SidePanelToggle" Content="Панель" Style="{StaticResource CompactToggleButton}" Margin="0,0,8,0" Checked="SidePanelToggle_Changed" Unchecked="SidePanelToggle_Changed"/>
                 <Button x:Name="StopBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="Stop_Click"/>
                 <Button x:Name="ScanBtn" Content="Обновить" Style="{StaticResource PrimaryButton}" Click="Scan_Click"/>
             </StackPanel>
@@ -37,7 +37,7 @@
                 <ColumnDefinition Width="195"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="180"/>
+                <ColumnDefinition Width="175"/>
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,8,0">
@@ -61,14 +61,18 @@
         <Border x:Name="ScanStatusBar" Grid.Row="2" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,8" Visibility="Collapsed">
             <StackPanel>
                 <Grid>
-                    <TextBlock x:Name="ScanStatsText" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Typography.NumeralAlignment="Tabular"/>
-                    <TextBlock x:Name="ScanCurrentPathText" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Right" MaxWidth="520" TextTrimming="CharacterEllipsis"/>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="ScanStatsText" Grid.Column="0" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Typography.NumeralAlignment="Tabular" Margin="0,0,12,0"/>
+                    <TextBlock x:Name="ScanCurrentPathText" Grid.Column="1" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
                 </Grid>
                 <ProgressBar x:Name="ScanProgressBar" IsIndeterminate="True" Margin="0,6,0,0"/>
             </StackPanel>
         </Border>
 
-        <!-- Map + optional Top-20 Side Panel -->
+        <!-- Map + 3-segment Side Panel (Топ-20 | По типам | Сбор) -->
         <Grid Grid.Row="3" MinHeight="200">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -84,7 +88,7 @@
                 <ctrl:TreemapControl x:Name="MapControl"/>
             </Border>
 
-            <Border x:Name="TopListPanel"
+            <Border x:Name="SidePanel"
                     Grid.Column="2"
                     Background="{StaticResource BgSurfaceBrush}"
                     BorderBrush="{StaticResource BorderSubtleBrush}"
@@ -97,9 +101,17 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <Border Grid.Row="0" Padding="12,9" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
-                        <TextBlock Text="Топ-20 самых тяжёлых" FontSize="12.5" FontWeight="SemiBold"/>
+
+                    <!-- Segmented Header -->
+                    <Border Grid.Row="0" Padding="8,7" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
+                        <UniformGrid Columns="3">
+                            <RadioButton x:Name="SideTabTop" Content="Топ-20" GroupName="MapSideTabs" Style="{StaticResource MiniSegmentButton}" IsChecked="True" Checked="SideTab_Changed" Padding="4,4" Margin="0,0,3,0"/>
+                            <RadioButton x:Name="SideTabTypes" Content="По типам" GroupName="MapSideTabs" Style="{StaticResource MiniSegmentButton}" Checked="SideTab_Changed" Padding="4,4" Margin="0,0,3,0"/>
+                            <RadioButton x:Name="SideTabCollector" Content="Сбор" GroupName="MapSideTabs" Style="{StaticResource MiniSegmentButton}" Checked="SideTab_Changed" Padding="4,4"/>
+                        </UniformGrid>
                     </Border>
+
+                    <!-- Tab 1: Top-20 -->
                     <ListBox x:Name="TopListBox"
                              Grid.Row="1"
                              Background="Transparent"
@@ -129,6 +141,114 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
+
+                    <!-- Tab 2: By File Type -->
+                    <Grid x:Name="TypesPanel" Grid.Row="1" Visibility="Collapsed" MinHeight="0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <ListBox x:Name="TypesListBox"
+                                 Grid.Row="0"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 SelectionChanged="TypesListBox_SelectionChanged">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource AtlasListBoxItem}">
+                                    <Setter Property="Padding" Value="10,8"/>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Rectangle Grid.Column="0" Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="{Binding Swatch}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                        <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                                            <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding MetaText}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Typography.NumeralAlignment="Tabular"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="{Binding SizeFormatted}" FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <Border x:Name="ClearTypeFilterBar" Grid.Row="1" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="8,6" Visibility="Collapsed">
+                            <Button Content="Сбросить подсветку" Style="{StaticResource GhostButton}" Padding="8,4" FontSize="11.5" HorizontalAlignment="Stretch" Click="ClearTypeFilter_Click"/>
+                        </Border>
+                    </Grid>
+
+                    <!-- Tab 3: Collector Staging Area -->
+                    <Grid x:Name="CollectorPanel" Grid.Row="1" Visibility="Collapsed" MinHeight="0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock x:Name="CollectorEmptyText"
+                                   Grid.Row="0"
+                                   Text="Откладывайте папки и файлы кнопкой «В сбор» — потом уберёте всё за один раз."
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   Margin="16"
+                                   VerticalAlignment="Center"
+                                   HorizontalAlignment="Center"/>
+
+                        <ListBox x:Name="CollectorListBox"
+                                 Grid.Row="0"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Visibility="Collapsed"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource AtlasListBoxItem}">
+                                    <Setter Property="Padding" Value="9,7"/>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                            <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding FullPath}" FontSize="10" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding SizeFormatted}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,4,0" Typography.NumeralAlignment="Tabular"/>
+                                        <Button Grid.Column="2" Content="×" ToolTip="Убрать из сбора" Style="{StaticResource GhostButton}" Padding="5,1" FontSize="13" VerticalAlignment="Center" Click="RemoveCollected_Click" Tag="{Binding}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <Border Grid.Row="1" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="9,8">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,7">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="CollectorSummaryText" Grid.Column="0" Text="0 объектов" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                    <Button x:Name="CollectorClearBtn" Grid.Column="1" Content="Очистить" Style="{StaticResource GhostButton}" Padding="6,2" FontSize="11" IsEnabled="False" Click="CollectorClear_Click"/>
+                                </Grid>
+                                <UniformGrid Columns="2">
+                                    <Button x:Name="CollectorQuarantineBtn" Content="В карантин" Style="{StaticResource SecondaryButton}" Padding="8,5" FontSize="11.5" Margin="0,0,4,0" IsEnabled="False" Click="CollectorQuarantine_Click"/>
+                                    <Button x:Name="CollectorDeleteBtn" Content="Удалить" Style="{StaticResource DangerButton}" Padding="8,5" FontSize="11.5" IsEnabled="False" Click="CollectorDelete_Click"/>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>
@@ -162,10 +282,11 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
-                    <Button x:Name="OpenInsideBtn" Content="Войти" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" IsEnabled="False" Click="OpenInside_Click"/>
-                    <Button x:Name="ExplorerBtn" Content="В Проводнике" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" IsEnabled="False" Click="Explorer_Click"/>
-                    <Button x:Name="QuarantineBtn" Content="В карантин" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" IsEnabled="False" Click="Quarantine_Click"/>
-                    <Button x:Name="DeleteBtn" Content="Удалить" Style="{StaticResource DangerButton}" IsEnabled="False" Click="Delete_Click"/>
+                    <Button x:Name="OpenInsideBtn" Content="Войти" Style="{StaticResource SecondaryButton}" Padding="10,6" Margin="0,0,5,0" IsEnabled="False" Click="OpenInside_Click"/>
+                    <Button x:Name="ExplorerBtn" Content="В Проводнике" Style="{StaticResource SecondaryButton}" Padding="10,6" Margin="0,0,5,0" IsEnabled="False" Click="Explorer_Click"/>
+                    <Button x:Name="AddToCollectorBtn" Content="В сбор" Style="{StaticResource SecondaryButton}" Padding="10,6" Margin="0,0,5,0" IsEnabled="False" Click="AddToCollector_Click"/>
+                    <Button x:Name="QuarantineBtn" Content="В карантин" Style="{StaticResource SecondaryButton}" Padding="10,6" Margin="0,0,5,0" IsEnabled="False" Click="Quarantine_Click"/>
+                    <Button x:Name="DeleteBtn" Content="Удалить" Style="{StaticResource DangerButton}" Padding="10,6" IsEnabled="False" Click="Delete_Click"/>
                 </StackPanel>
             </Grid>
         </Border>

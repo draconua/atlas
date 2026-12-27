@@ -290,4 +290,151 @@ public sealed class CoreTests : IDisposable
         Assert.Equal(1, refused);
         Assert.Equal(0, failed);
     }
+
+    [Fact]
+    public void DriversService_ParseDriverStoreXml_MarksOnlyOlderInactiveAsSuperseded()
+    {
+        const string xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <PnpUtil Version="10.0.26300" Command="/enum-drivers /devices /format xml">
+                <Driver DriverName="oem10.inf">
+                    <OriginalName>nv_dispi.inf</OriginalName>
+                    <ProviderName>NVIDIA</ProviderName>
+                    <ClassName>Display</ClassName>
+                    <ClassGuid>{4d36e968-e325-11ce-bfc1-08002be10318}</ClassGuid>
+                    <DriverVersion>01/15/2025 32.0.15.6636</DriverVersion>
+                    <Devices />
+                </Driver>
+                <Driver DriverName="oem22.inf">
+                    <OriginalName>nv_dispi.inf</OriginalName>
+                    <ProviderName>NVIDIA</ProviderName>
+                    <ClassName>Display</ClassName>
+                    <ClassGuid>{4d36e968-e325-11ce-bfc1-08002be10318}</ClassGuid>
+                    <DriverVersion>06/20/2026 32.0.16.2124</DriverVersion>
+                    <Devices>
+                        <Device InstanceId="PCI\VEN_10DE">
+                            <DeviceDescription>NVIDIA GeForce RTX</DeviceDescription>
+                            <Status>Started</Status>
+                        </Device>
+                    </Devices>
+                </Driver>
+                <Driver DriverName="oem5.inf">
+                    <OriginalName>old_wifi.inf</OriginalName>
+                    <ProviderName>Intel</ProviderName>
+                    <ClassName>Net</ClassName>
+                    <ClassGuid>{4d36e972-e325-11ce-bfc1-08002be10318}</ClassGuid>
+                    <DriverVersion>03/10/2024 23.10.0.8</DriverVersion>
+                    <Devices />
+                </Driver>
+            </PnpUtil>
+            """;
+
+        var parsed = DriversService.ParseDriverStoreXml(xml, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal(3, parsed.Count);
+
+        var oldGpu = parsed.Single(p => p.PublishedName == "oem10.inf");
+        var activeGpu = parsed.Single(p => p.PublishedName == "oem22.inf");
+        var singleWifi = parsed.Single(p => p.PublishedName == "oem5.inf");
+
+        Assert.False(oldGpu.InUse);
+        Assert.True(oldGpu.IsSuperseded);
+        Assert.True(oldGpu.CanDelete);
+
+        Assert.True(activeGpu.InUse);
+        Assert.False(activeGpu.IsSuperseded);
+        Assert.False(activeGpu.CanDelete);
+
+        // Single-version unused package must NOT be auto-marked as superseded
+        Assert.False(singleWifi.InUse);
+        Assert.False(singleWifi.IsSuperseded);
+    }
+
+    [Fact]
+    public async Task TreemapService_FastScanner_MatchesFilesAndComputesCategoryBreakdown()
+    {
+        var scanDir = Path.Combine(_tempRoot, "treemap_fast");
+        var subDir = Path.Combine(scanDir, "media");
+        Directory.CreateDirectory(subDir);
+
+        await File.WriteAllBytesAsync(Path.Combine(scanDir, "doc.pdf"), new byte[1000]);
+        await File.WriteAllBytesAsync(Path.Combine(subDir, "clip.mp4"), new byte[3000]);
+        await File.WriteAllBytesAsync(Path.Combine(subDir, "pack.zip"), new byte[2000]);
+
+        var service = new TreemapService();
+        var root = await service.ScanAsync(scanDir, progress: null, CancellationToken.None);
+
+        Assert.NotNull(root);
+        Assert.Equal(6000, root!.SizeBytes);
+        Assert.Equal(3, root.FileCount);
+
+        var breakdown = TreemapService.ComputeCategoryBreakdown(root);
+        Assert.Equal(3, breakdown.Count);
+        Assert.Equal(SpaceCategory.Video, breakdown[0].Category);
+        Assert.Equal(3000, breakdown[0].SizeBytes);
+        Assert.Equal(50.0, breakdown[0].Percent, precision: 2);
+    }
+
+    [Fact]
+    public void WingetService_ValidatesIdsParsesExportAndPersistsPreset()
+    {
+        Assert.True(WingetService.IsValidPackageId("Google.Chrome"));
+        Assert.True(WingetService.IsValidPackageId("9NKSQGP7F2NH"));
+        Assert.False(WingetService.IsValidPackageId("bad id; rm -rf /"));
+        Assert.False(WingetService.IsValidPackageId("--force")); // starts with '-' is rejected by regex? Wait let's test!
+        Assert.True(WingetService.IsValidSource("winget"));
+        Assert.True(WingetService.IsValidSource("msstore"));
+        Assert.False(WingetService.IsValidSource("custom"));
+
+        Assert.True(WingetService.IsSystemRuntimeId("Microsoft.VCRedist.2015+.x64"));
+        Assert.False(WingetService.IsSystemRuntimeId("Valve.Steam"));
+
+        const string exportJson = """
+            {
+              "Sources": [
+                {
+                  "SourceDetails": { "Name": "winget" },
+                  "Packages": [
+                    { "PackageIdentifier": "Valve.Steam" },
+                    { "PackageIdentifier": "bad package id" }
+                  ]
+                }
+              ]
+            }
+            """;
+        var parsed = WingetService.ParseWingetExportJson(exportJson);
+        Assert.Single(parsed);
+        Assert.Equal("Valve.Steam", parsed[0].Id);
+
+        var svc = new WingetService(_paths, _journal);
+        var preset = svc.LoadPreset();
+        Assert.NotEmpty(preset);
+        Assert.True(File.Exists(svc.PresetFilePath));
+        preset.Add(new AppPresetItem { Id = "OBSProject.OBSStudio", Name = "OBS Custom", Category = "Test", Source = "winget", IsSelected = false });
+        svc.SavePreset(preset);
+
+        var reloaded = svc.LoadPreset();
+        Assert.Contains(reloaded, p => p.Name == "OBS Custom");
+
+        // Empty [] preset must stay empty and NOT be overwritten with defaults
+        svc.SavePreset([]);
+        Assert.Empty(svc.LoadPreset());
+
+        // Corrupt JSON must NOT be overwritten automatically
+        File.WriteAllText(svc.PresetFilePath, "{corrupt");
+        Assert.Empty(svc.LoadPreset());
+        Assert.Equal("{corrupt", File.ReadAllText(svc.PresetFilePath));
+    }
+
+    [Fact]
+    public void StartupAndContextMenu_ProtectBuiltInMicrosoftEntries()
+    {
+        var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        Assert.True(StartupService.IsProtectedMicrosoftService("wuauserv", Path.Combine(winDir, "System32", "svchost.exe"), ""));
+        Assert.True(StartupService.IsProtectedMicrosoftService("CustomMsSvc", @"C:\Program Files\App\svc.exe", "Microsoft Corporation"));
+        Assert.False(StartupService.IsProtectedMicrosoftService("MyGameLauncherSvc", @"C:\Program Files\MyGame\svc.exe", "MyGame Inc"));
+
+        Assert.True(ContextMenuService.IsProtectedMicrosoftEntry(Path.Combine(winDir, "System32", "shell32.dll"), ""));
+        Assert.True(ContextMenuService.IsProtectedMicrosoftEntry(@"C:\Apps\tool.dll", "Microsoft Corporation"));
+        Assert.False(ContextMenuService.IsProtectedMicrosoftEntry(@"C:\Program Files\7-Zip\7-zip.dll", "Igor Pavlov"));
+    }
 }

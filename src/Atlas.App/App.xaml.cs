@@ -19,7 +19,9 @@ public sealed class AppServices : IDisposable
     public TreemapService Treemap { get; }
     public CleanupService Cleanup { get; }
     public StartupService Startup { get; }
+    public ContextMenuService ContextMenus { get; }
     public DriversService Drivers { get; }
+    public WingetService Winget { get; }
 
     public AppServices()
     {
@@ -35,7 +37,9 @@ public sealed class AppServices : IDisposable
         Treemap = new TreemapService();
         Cleanup = new CleanupService(Safety, Quarantine, Journal);
         Startup = new StartupService(Journal);
+        ContextMenus = new ContextMenuService(Journal, Paths);
         Drivers = new DriversService(Journal);
+        Winget = new WingetService(Paths, Journal);
     }
 
     public void Dispose()

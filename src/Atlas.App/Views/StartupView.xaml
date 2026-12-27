@@ -16,21 +16,39 @@
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Margin="0,0,16,0">
                 <TextBlock Text="{DynamicResource NavStartup}" FontSize="22" FontWeight="SemiBold"/>
-                <TextBlock x:Name="SubtitleText" Text="Автозапуск программ и задачи планировщика"
+                <TextBlock x:Name="SubtitleText" Text="Автозапуск программ, службы и меню правой кнопки"
                            FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
             <Button Grid.Column="1" Content="Обновить" Style="{StaticResource SecondaryButton}" VerticalAlignment="Center" Click="Refresh_Click"/>
         </Grid>
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+        <WrapPanel Grid.Row="1" Margin="0,0,0,10">
             <RadioButton x:Name="TabClassic" Content="Обычная автозагрузка" Style="{StaticResource SubTabButton}" GroupName="StartupTabs" IsChecked="True" Checked="Tab_Changed" Tag="Classic"/>
             <RadioButton x:Name="TabTasks" Content="Планировщик задач" Style="{StaticResource SubTabButton}" GroupName="StartupTabs" Checked="Tab_Changed" Tag="Tasks"/>
-        </StackPanel>
+            <RadioButton x:Name="TabServices" Content="Службы программ" Style="{StaticResource SubTabButton}" GroupName="StartupTabs" Checked="Tab_Changed" Tag="Services"/>
+            <RadioButton x:Name="TabContextMenu" Content="Меню ПКМ" Style="{StaticResource SubTabButton}" GroupName="StartupTabs" Checked="Tab_Changed" Tag="ContextMenu"/>
+        </WrapPanel>
 
-        <TextBox x:Name="SearchBox" Grid.Row="2" Margin="0,0,0,12" Tag="Поиск..." TextChanged="SearchBox_TextChanged"/>
+        <!-- Search + Hide Windows Built-in Filter -->
+        <Grid Grid.Row="2" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="SearchBox" Grid.Column="0" Tag="Поиск..." TextChanged="SearchBox_TextChanged"/>
+            <CheckBox x:Name="HideMicrosoftCheck"
+                      Grid.Column="1"
+                      Content="Скрыть встроенные Windows"
+                      IsChecked="True"
+                      Margin="14,0,0,0"
+                      VerticalAlignment="Center"
+                      Visibility="Collapsed"
+                      Click="HideMicrosoft_Click"/>
+        </Grid>
 
         <Border Grid.Row="3" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" MinHeight="0">
             <Grid MinHeight="0">
+                <!-- Classic Run / Startup Folder -->
                 <ListBox x:Name="StartupList"
                          Background="Transparent"
                          BorderThickness="0"
@@ -79,6 +97,7 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
 
+                <!-- Task Scheduler Logon/Boot Tasks -->
                 <ListBox x:Name="TasksList"
                          Background="Transparent"
                          BorderThickness="0"
@@ -128,6 +147,124 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
 
+                <!-- Windows Services -->
+                <ListBox x:Name="ServicesList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Visibility="Collapsed"
+                         ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Background="Transparent">
+                                <Grid.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Авто / Вручную" Click="MenuToggleServiceMode_Click" Tag="{Binding}"/>
+                                        <MenuItem Header="Запустить" Click="MenuStartService_Click" Tag="{Binding}"/>
+                                        <MenuItem Header="Остановить" Click="MenuStopService_Click" Tag="{Binding}"/>
+                                        <Separator/>
+                                        <MenuItem Header="Открыть папку" Click="MenuOpenStartupFolder_Click" Tag="{Binding ExecutablePath}"/>
+                                        <MenuItem Header="Скопировать путь" Click="MenuCopyCommand_Click" Tag="{Binding ExecutablePath}"/>
+                                    </ContextMenu>
+                                </Grid.ContextMenu>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <Image Grid.Column="0" Source="{Binding Icon}" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding DisplayName}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                        <Border Background="{StaticResource BgElevatedBrush}" CornerRadius="3" Padding="6,1" Margin="8,0,0,0">
+                                            <TextBlock Text="{Binding StartModeLabel}" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        </Border>
+                                        <Border Background="#25342B" CornerRadius="3" Padding="6,1" Margin="5,0,0,0" Visibility="{Binding RunningBadgeVisibility}">
+                                            <TextBlock Text="Работает" FontSize="10.5" Foreground="#8DC49E"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding SummaryLine}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+
+                                <Button Grid.Column="2" Content="Папка" Style="{StaticResource GhostButton}" Margin="6,0,8,0" FontSize="11.5" Click="OpenFolder_Click" Tag="{Binding ExecutablePath}"/>
+
+                                <CheckBox Grid.Column="3"
+                                          Style="{StaticResource AtlasToggleSwitch}"
+                                          ToolTip="Вкл = Автозапуск, Выкл = Вручную"
+                                          IsChecked="{Binding IsAutoStart, Mode=OneWay}"
+                                          IsEnabled="{Binding CanToggle}"
+                                          VerticalAlignment="Center"
+                                          Click="ToggleService_Click"
+                                          Tag="{Binding}"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!-- Right-Click Context Menu Manager -->
+                <ListBox x:Name="ContextMenuList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Visibility="Collapsed"
+                         ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Background="Transparent">
+                                <Grid.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Включить / отключить" Click="MenuToggleCtx_Click" Tag="{Binding}"/>
+                                        <MenuItem Header="Открыть папку" Click="MenuOpenStartupFolder_Click" Tag="{Binding TargetPath}"/>
+                                        <MenuItem Header="Скопировать путь" Click="MenuCopyCommand_Click" Tag="{Binding TargetPath}"/>
+                                    </ContextMenu>
+                                </Grid.ContextMenu>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <Image Grid.Column="0" Source="{Binding Icon}" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                        <Border Background="{StaticResource BgElevatedBrush}" CornerRadius="3" Padding="6,1" Margin="8,0,0,0">
+                                            <TextBlock Text="{Binding ScopeLabel}" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        </Border>
+                                        <Border Background="#2E323B" CornerRadius="3" Padding="6,1" Margin="5,0,0,0">
+                                            <TextBlock Text="{Binding KindLabel}" FontSize="10.5" Foreground="#B8C1CE"/>
+                                        </Border>
+                                        <Border Background="#422C2A" CornerRadius="3" Padding="6,1" Margin="5,0,0,0" Visibility="{Binding MissingBadgeVisibility}">
+                                            <TextBlock Text="Битый путь" FontSize="10.5" Foreground="#E2A4A0"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding SourceSummary}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+
+                                <Button Grid.Column="2" Content="Убрать" Style="{StaticResource GhostButton}" Margin="4,0,4,0" FontSize="11.5" Visibility="{Binding RemoveBrokenVisibility}" Click="RemoveBrokenCtx_Click" Tag="{Binding}"/>
+                                <Button Grid.Column="3" Content="Папка" Style="{StaticResource GhostButton}" Margin="4,0,10,0" FontSize="11.5" Click="OpenFolder_Click" Tag="{Binding TargetPath}"/>
+
+                                <CheckBox Grid.Column="4"
+                                          Style="{StaticResource AtlasToggleSwitch}"
+                                          IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                          IsEnabled="{Binding CanToggle}"
+                                          VerticalAlignment="Center"
+                                          Click="ToggleCtx_Click"
+                                          Tag="{Binding}"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
                 <TextBlock x:Name="EmptyText"
                            Foreground="{StaticResource TextMutedBrush}"
                            HorizontalAlignment="Center"
@@ -137,7 +274,7 @@
                 <Border x:Name="LoadingOverlay" Background="#CC222226" Visibility="Collapsed">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                         <ProgressBar Width="200" IsIndeterminate="True"/>
-                        <TextBlock Text="Загрузка задач планировщика..." Foreground="{StaticResource TextSecondaryBrush}" Margin="0,10,0,0"/>
+                        <TextBlock x:Name="LoadingText" Text="Загрузка..." Foreground="{StaticResource TextSecondaryBrush}" Margin="0,10,0,0" HorizontalAlignment="Center"/>
                     </StackPanel>
                 </Border>
             </Grid>

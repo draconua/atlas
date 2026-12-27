@@ -18,6 +18,19 @@ public sealed record DriveComboItem(string Path, string Display)
 
 public sealed record TopEntryVm(TreemapNode Node, string Name, string SizeFormatted, string ShareText);
 
+public sealed record TypeBreakdownVm(SpaceCategory Category, string Label, string MetaText, string SizeFormatted, Brush Swatch);
+
+public sealed record CollectedEntryVm(
+    string Name,
+    string FullPath,
+    long SizeBytes,
+    bool IsDirectory,
+    DateTime LastWriteUtc
+)
+{
+    public string SizeFormatted => PortablePaths.FormatBytes(SizeBytes);
+}
+
 public partial class SpaceMapView : UserControl
 {
     private readonly MainWindow _main;
@@ -25,9 +38,29 @@ public partial class SpaceMapView : UserControl
     private TreemapNode? _scannedRoot;
     private TreemapNode? _currentViewNode;
     private readonly Stack<TreemapNode> _history = new();
+    private readonly List<CollectedEntryVm> _collector = [];
     private bool _suppressDriveAutoScan;
     private bool _explicitPathRequested;
+    private bool _isProcessingCollector;
     private string _activeScanPath = "";
+
+    private static readonly Dictionary<SpaceCategory, SolidColorBrush> CategorySwatches = new()
+    {
+        [SpaceCategory.Video] = MakeBrush(0x52, 0x45, 0x5E),
+        [SpaceCategory.Archive] = MakeBrush(0x6E, 0x53, 0x38),
+        [SpaceCategory.Program] = MakeBrush(0x3E, 0x4E, 0x5E),
+        [SpaceCategory.Image] = MakeBrush(0x3F, 0x5A, 0x4B),
+        [SpaceCategory.Audio] = MakeBrush(0x68, 0x4B, 0x45),
+        [SpaceCategory.Document] = MakeBrush(0x52, 0x54, 0x46),
+        [SpaceCategory.Other] = MakeBrush(0x3B, 0x3B, 0x42)
+    };
+
+    private static SolidColorBrush MakeBrush(byte r, byte g, byte b)
+    {
+        var br = new SolidColorBrush(Color.FromRgb(r, g, b));
+        br.Freeze();
+        return br;
+    }
 
     public SpaceMapView(MainWindow main)
     {
@@ -35,8 +68,8 @@ public partial class SpaceMapView : UserControl
         InitializeComponent();
 
         LoadDrives();
-        TopListToggle.IsChecked = _main.Services.Settings.Current.ShowSpaceMapTopList;
-        ApplyTopPanelVisibility(TopListToggle.IsChecked == true);
+        SidePanelToggle.IsChecked = _main.Services.Settings.Current.ShowSpaceMapTopList;
+        ApplySidePanelVisibility(SidePanelToggle.IsChecked == true);
         Loaded += SpaceMapView_Loaded;
 
         MapControl.DrillDownRequested += (_, node) => DrillInto(node);
@@ -49,6 +82,7 @@ public partial class SpaceMapView : UserControl
                 _main.ShowToast("Путь скопирован в буфер обмена.");
             }
         };
+        MapControl.CollectRequested += (_, node) => AddNodeToCollector(node);
         MapControl.QuarantineRequested += async (_, node) => await QuarantineNodeAsync(node);
         MapControl.DeleteRequested += async (_, node) => await DeleteNodeAsync(node);
 
@@ -82,34 +116,55 @@ public partial class SpaceMapView : UserControl
         }
     }
 
-    private void TopListToggle_Changed(object sender, RoutedEventArgs e)
+    private void SidePanelToggle_Changed(object sender, RoutedEventArgs e)
     {
-        bool show = TopListToggle.IsChecked == true;
-        ApplyTopPanelVisibility(show);
+        bool show = SidePanelToggle.IsChecked == true;
+        ApplySidePanelVisibility(show);
         if (IsLoaded)
             _main.Services.Settings.Update(s => s with { ShowSpaceMapTopList = show });
     }
 
-    private void ApplyTopPanelVisibility(bool show)
+    private void ApplySidePanelVisibility(bool show)
     {
         if (show)
         {
             TopGapCol.Width = new GridLength(10);
-            TopPanelCol.Width = new GridLength(270);
-            TopListPanel.Visibility = Visibility.Visible;
-            RefreshTopList(MapControl.RootNode);
+            TopPanelCol.Width = new GridLength(290);
+            SidePanel.Visibility = Visibility.Visible;
+            RefreshSideData(MapControl.RootNode);
         }
         else
         {
             TopGapCol.Width = new GridLength(0);
             TopPanelCol.Width = new GridLength(0);
-            TopListPanel.Visibility = Visibility.Collapsed;
+            SidePanel.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void SideTab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        TopListBox.Visibility = SideTabTop.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        TypesPanel.Visibility = SideTabTypes.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        CollectorPanel.Visibility = SideTabCollector.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        RefreshSideData(MapControl.RootNode);
+    }
+
+    private void RefreshSideData(TreemapNode? root)
+    {
+        if (SidePanel.Visibility != Visibility.Visible) return;
+
+        if (SideTabTop.IsChecked == true)
+            RefreshTopList(root);
+        else if (SideTabTypes.IsChecked == true)
+            RefreshTypesList(root);
+        else
+            RefreshCollectorUi();
     }
 
     private void RefreshTopList(TreemapNode? root)
     {
-        if (TopListPanel.Visibility != Visibility.Visible || root is null)
+        if (root is null)
         {
             TopListBox.ItemsSource = null;
             return;
@@ -130,6 +185,289 @@ public partial class SpaceMapView : UserControl
 
         TopListBox.ItemsSource = top;
     }
+
+    private void RefreshTypesList(TreemapNode? root)
+    {
+        if (root is null)
+        {
+            TypesListBox.ItemsSource = null;
+            return;
+        }
+
+        var breakdown = TreemapService.ComputeCategoryBreakdown(root);
+        var vms = breakdown.Select(b => new TypeBreakdownVm(
+            b.Category,
+            b.Label,
+            $"{b.FileCount:N0} файлов · {b.Percent:0.#}%",
+            PortablePaths.FormatBytes(b.SizeBytes),
+            CategorySwatches.GetValueOrDefault(b.Category, CategorySwatches[SpaceCategory.Other])
+        )).ToList();
+
+        TypesListBox.ItemsSource = vms;
+    }
+
+    private void TypesListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TypesListBox.SelectedItem is TypeBreakdownVm vm)
+        {
+            MapControl.CategoryFilter = vm.Category;
+            ClearTypeFilterBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            MapControl.CategoryFilter = null;
+            ClearTypeFilterBar.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ClearTypeFilter_Click(object sender, RoutedEventArgs e)
+    {
+        TypesListBox.SelectedItem = null;
+        MapControl.CategoryFilter = null;
+        ClearTypeFilterBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void AddToCollector_Click(object sender, RoutedEventArgs e)
+    {
+        if (MapControl.SelectedNode is TreemapNode node)
+            AddNodeToCollector(node);
+    }
+
+    private void AddNodeToCollector(TreemapNode node)
+    {
+        if (node.IsSyntheticOther || string.IsNullOrWhiteSpace(node.FullPath)) return;
+
+        var safety = _main.Services.Safety.ValidateTarget(node.FullPath);
+        if (!safety.IsAllowed)
+        {
+            _main.ShowToast(safety.Reason ?? "Этот объект защищён и не может быть добавлен в сбор.");
+            return;
+        }
+
+        var normNew = Path.GetFullPath(node.FullPath).TrimEnd('\\');
+        foreach (var existing in _collector)
+        {
+            var normEx = Path.GetFullPath(existing.FullPath).TrimEnd('\\');
+            if (string.Equals(normNew, normEx, StringComparison.OrdinalIgnoreCase))
+            {
+                _main.ShowToast($"«{node.Name}» уже в корзине сбора.");
+                return;
+            }
+            if (normNew.StartsWith(normEx + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                _main.ShowToast($"Уже входит в отложенную папку «{existing.Name}».");
+                return;
+            }
+        }
+
+        // If adding a parent folder, replace any already-collected child entries under it
+        int replaced = _collector.RemoveAll(ex =>
+        {
+            var normEx = Path.GetFullPath(ex.FullPath).TrimEnd('\\');
+            return normEx.StartsWith(normNew + "\\", StringComparison.OrdinalIgnoreCase);
+        });
+
+        DateTime lastWriteUtc = DateTime.MinValue;
+        try
+        {
+            var attrs = File.GetAttributes(node.FullPath);
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
+            {
+                _main.ShowToast("Ссылки и точки перенаправления нельзя добавлять в сбор.");
+                return;
+            }
+            lastWriteUtc = node.IsDirectory
+                ? Directory.GetLastWriteTimeUtc(node.FullPath)
+                : File.GetLastWriteTimeUtc(node.FullPath);
+        }
+        catch
+        {
+            _main.ShowToast("Объект больше не доступен на диске.");
+            return;
+        }
+
+        _collector.Add(new CollectedEntryVm(node.Name, node.FullPath, node.SizeBytes, node.IsDirectory, lastWriteUtc));
+        if (SidePanelToggle.IsChecked != true)
+            SidePanelToggle.IsChecked = true;
+        RefreshCollectorUi();
+
+        _main.ShowToast(replaced > 0
+            ? $"Добавлено в сбор: {node.Name} (заменено вложенных: {replaced})."
+            : $"Добавлено в сбор: {node.Name}.");
+    }
+
+    private void RefreshCollectorUi()
+    {
+        SideTabCollector.Content = _collector.Count > 0 ? $"Сбор ({_collector.Count})" : "Сбор";
+        CollectorListBox.ItemsSource = null;
+        CollectorListBox.ItemsSource = _collector;
+
+        bool hasItems = _collector.Count > 0;
+        CollectorEmptyText.Visibility = hasItems ? Visibility.Collapsed : Visibility.Visible;
+        CollectorListBox.Visibility = hasItems ? Visibility.Visible : Visibility.Collapsed;
+        CollectorClearBtn.IsEnabled = hasItems && !_isProcessingCollector;
+        CollectorQuarantineBtn.IsEnabled = hasItems && !_isProcessingCollector;
+        CollectorDeleteBtn.IsEnabled = hasItems && !_isProcessingCollector;
+
+        long totalBytes = _collector.Sum(c => c.SizeBytes);
+        CollectorSummaryText.Text = hasItems
+            ? $"{_collector.Count} шт. · {PortablePaths.FormatBytes(totalBytes)}"
+            : "0 объектов";
+    }
+
+    private void RemoveCollected_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is CollectedEntryVm vm)
+        {
+            _collector.Remove(vm);
+            RefreshCollectorUi();
+        }
+    }
+
+    private void CollectorClear_Click(object sender, RoutedEventArgs e)
+    {
+        _collector.Clear();
+        RefreshCollectorUi();
+    }
+
+    private async void CollectorQuarantine_Click(object sender, RoutedEventArgs e)
+    {
+        if (_collector.Count == 0) return;
+        await ProcessCollectorAsync(permanent: false);
+    }
+
+    private async void CollectorDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (_collector.Count == 0) return;
+        await ProcessCollectorAsync(permanent: true);
+    }
+
+    private async Task ProcessCollectorAsync(bool permanent)
+    {
+        if (_isProcessingCollector) return;
+        var snapshot = _collector.ToList();
+        if (snapshot.Count == 0) return;
+
+        long totalBytes = snapshot.Sum(s => s.SizeBytes);
+        var fullList = string.Join("\n", snapshot.Select(s => $"• {s.Name} ({s.SizeFormatted}) — {s.FullPath}"));
+
+        var title = permanent ? "Удалить все объекты из сбора?" : "Переместить сбор в карантин?";
+        var msg = permanent
+            ? $"Следующие объекты ({snapshot.Count}, {PortablePaths.FormatBytes(totalBytes)}) будут удалены навсегда:\n\n{fullList}"
+            : $"Следующие объекты ({snapshot.Count}, {PortablePaths.FormatBytes(totalBytes)}) будут безопасно перемещены в карантин:\n\n{fullList}";
+
+        if (!ConfirmDialog.Ask(_main, title, msg, permanent ? "Удалить всё" : "В карантин", isDanger: permanent))
+            return;
+
+        _isProcessingCollector = true;
+        RefreshCollectorUi();
+        int ok = 0, fail = 0, skippedChanged = 0;
+        try
+        {
+            foreach (var item in snapshot)
+            {
+                if (!VerifyCollectedTargetUnchanged(item))
+                {
+                    skippedChanged++;
+                    continue;
+                }
+
+                bool success;
+                if (!permanent)
+                {
+                    var res = await _main.Services.Quarantine.MoveToQuarantineAsync(item.FullPath, "Из корзины сбора карты пространства", item.Name);
+                    if (!res.Success && await _main.TryUnlockPathAsync(item.FullPath))
+                    {
+                        if (!VerifyCollectedTargetUnchanged(item)) { skippedChanged++; continue; }
+                        res = await _main.Services.Quarantine.MoveToQuarantineAsync(item.FullPath, "Из корзины сбора карты пространства", item.Name);
+                    }
+                    success = res.Success;
+                }
+                else
+                {
+                    var safety = _main.Services.Safety.ValidateTarget(item.FullPath);
+                    if (!safety.IsAllowed)
+                    {
+                        success = false;
+                    }
+                    else
+                    {
+                        success = await TryDeletePathAsync(item.FullPath);
+                        if (!success && await _main.TryUnlockPathAsync(item.FullPath))
+                        {
+                            if (!VerifyCollectedTargetUnchanged(item)) { skippedChanged++; continue; }
+                            success = await TryDeletePathAsync(item.FullPath);
+                        }
+                        if (success)
+                            _main.Services.Journal.Append("Карта пространства", "Удалено из сбора", $"{item.Name} ({item.SizeFormatted})", item.SizeBytes, true, item.FullPath);
+                    }
+                }
+
+                if (success)
+                {
+                    ok++;
+                    _collector.RemoveAll(c => string.Equals(c.FullPath, item.FullPath, StringComparison.OrdinalIgnoreCase));
+                    TreemapService.PruneDeletedPath(_scannedRoot, item.FullPath);
+                }
+                else
+                {
+                    fail++;
+                }
+            }
+        }
+        finally
+        {
+            _isProcessingCollector = false;
+            MapControl.SelectedNode = null;
+            MapControl.RefreshLayout();
+            RefreshSideData(_currentViewNode);
+            RefreshCollectorUi();
+            _main.RefreshQuarantineBadge();
+        }
+
+        var parts = new List<string> { $"Готово: обработано {ok}" };
+        if (skippedChanged > 0) parts.Add($"пропущено изменённых: {skippedChanged}");
+        if (fail > 0) parts.Add($"ошибок: {fail}");
+        _main.ShowToast(string.Join(", ", parts) + ".");
+    }
+
+    private bool VerifyCollectedTargetUnchanged(CollectedEntryVm item)
+    {
+        if (!_main.Services.Safety.ValidateTarget(item.FullPath).IsAllowed)
+            return false;
+        try
+        {
+            if (item.IsDirectory)
+            {
+                if (!Directory.Exists(item.FullPath)) return false;
+                var attrs = File.GetAttributes(item.FullPath);
+                if ((attrs & FileAttributes.ReparsePoint) != 0) return false;
+                return Directory.GetLastWriteTimeUtc(item.FullPath) == item.LastWriteUtc;
+            }
+            else
+            {
+                if (!File.Exists(item.FullPath)) return false;
+                var attrs = File.GetAttributes(item.FullPath);
+                if ((attrs & FileAttributes.ReparsePoint) != 0) return false;
+                return File.GetLastWriteTimeUtc(item.FullPath) == item.LastWriteUtc;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static Task<bool> TryDeletePathAsync(string path) => Task.Run(() =>
+    {
+        try
+        {
+            if (Directory.Exists(path)) QuarantineService.DeleteDirectoryNoFollow(path);
+            else if (File.Exists(path)) File.Delete(path);
+            return true;
+        }
+        catch { return false; }
+    });
 
     private void TopListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -192,6 +530,9 @@ public partial class SpaceMapView : UserControl
         _scannedRoot = null;
         _currentViewNode = null;
         MapControl.SelectedNode = null;
+        MapControl.CategoryFilter = null;
+        TypesListBox.SelectedItem = null;
+        ClearTypeFilterBar.Visibility = Visibility.Collapsed;
 
         ScanBtn.IsEnabled = false;
         StopBtn.Visibility = Visibility.Visible;
@@ -217,7 +558,7 @@ public partial class SpaceMapView : UserControl
             {
                 MapControl.RootNode = p.RootSnapshot;
                 UpdateBreadcrumbs(p.RootSnapshot);
-                RefreshTopList(p.RootSnapshot);
+                if (SideTabTop.IsChecked == true) RefreshTopList(p.RootSnapshot);
             }
         });
 
@@ -231,7 +572,7 @@ public partial class SpaceMapView : UserControl
             _currentViewNode = fullTree;
             MapControl.RootNode = fullTree;
             UpdateBreadcrumbs(fullTree);
-            RefreshTopList(fullTree);
+            RefreshSideData(fullTree);
             ScanProgressBar.Visibility = Visibility.Collapsed;
             UpdateNavButtons();
         }
@@ -266,7 +607,7 @@ public partial class SpaceMapView : UserControl
         MapControl.RootNode = node;
         MapControl.SelectedNode = null;
         UpdateBreadcrumbs(node);
-        RefreshTopList(node);
+        RefreshSideData(node);
         UpdateNavButtons();
     }
 
@@ -277,7 +618,7 @@ public partial class SpaceMapView : UserControl
         MapControl.RootNode = _currentViewNode;
         MapControl.SelectedNode = null;
         UpdateBreadcrumbs(_currentViewNode);
-        RefreshTopList(_currentViewNode);
+        RefreshSideData(_currentViewNode);
         UpdateNavButtons();
     }
 
@@ -290,7 +631,7 @@ public partial class SpaceMapView : UserControl
             MapControl.RootNode = _currentViewNode;
             MapControl.SelectedNode = null;
             UpdateBreadcrumbs(_currentViewNode);
-            RefreshTopList(_currentViewNode);
+            RefreshSideData(_currentViewNode);
             UpdateNavButtons();
         }
         else if (_scannedRoot is not null && !ReferenceEquals(_currentViewNode, _scannedRoot))
@@ -299,7 +640,7 @@ public partial class SpaceMapView : UserControl
             _currentViewNode = _scannedRoot;
             MapControl.RootNode = _scannedRoot;
             UpdateBreadcrumbs(_scannedRoot);
-            RefreshTopList(_scannedRoot);
+            RefreshSideData(_scannedRoot);
             UpdateNavButtons();
         }
     }
@@ -354,7 +695,7 @@ public partial class SpaceMapView : UserControl
                     _currentViewNode = item;
                     MapControl.RootNode = item;
                     UpdateBreadcrumbs(item);
-                    RefreshTopList(item);
+                    RefreshSideData(item);
                     UpdateNavButtons();
                 }
             };
@@ -381,6 +722,7 @@ public partial class SpaceMapView : UserControl
             SelectedMetaText.Visibility = Visibility.Collapsed;
             OpenInsideBtn.IsEnabled = false;
             ExplorerBtn.IsEnabled = false;
+            AddToCollectorBtn.IsEnabled = false;
             QuarantineBtn.IsEnabled = false;
             DeleteBtn.IsEnabled = false;
             return;
@@ -398,6 +740,7 @@ public partial class SpaceMapView : UserControl
         OpenInsideBtn.IsEnabled = node.IsDirectory || node.IsSyntheticOther;
         bool realPath = !node.IsSyntheticOther && !string.IsNullOrWhiteSpace(node.FullPath);
         ExplorerBtn.IsEnabled = realPath;
+        AddToCollectorBtn.IsEnabled = realPath;
         QuarantineBtn.IsEnabled = realPath;
         DeleteBtn.IsEnabled = realPath;
     }
@@ -446,9 +789,11 @@ public partial class SpaceMapView : UserControl
         if (res.Success)
         {
             TreemapService.PruneDeletedPath(_scannedRoot, node.FullPath);
+            _collector.RemoveAll(c => string.Equals(c.FullPath, node.FullPath, StringComparison.OrdinalIgnoreCase));
             MapControl.SelectedNode = null;
             MapControl.RefreshLayout();
-            RefreshTopList(_currentViewNode);
+            RefreshSideData(_currentViewNode);
+            RefreshCollectorUi();
             _main.RefreshQuarantineBadge();
         }
     }
@@ -477,28 +822,19 @@ public partial class SpaceMapView : UserControl
         var size = node.SizeBytes;
         var name = node.Name;
 
-        async Task<bool> TryDelete() => await Task.Run(() =>
-        {
-            try
-            {
-                if (Directory.Exists(path)) QuarantineService.DeleteDirectoryNoFollow(path);
-                else if (File.Exists(path)) File.Delete(path);
-                return true;
-            }
-            catch { return false; }
-        });
-
-        bool ok = await TryDelete();
+        bool ok = await TryDeletePathAsync(path);
         if (!ok && await _main.TryUnlockPathAsync(path))
-            ok = await TryDelete();
+            ok = await TryDeletePathAsync(path);
 
         if (ok)
         {
             _main.Services.Journal.Append("Карта пространства", "Удалено навсегда", $"{name} ({PortablePaths.FormatBytes(size)})", size, true, path);
             TreemapService.PruneDeletedPath(_scannedRoot, path);
+            _collector.RemoveAll(c => string.Equals(c.FullPath, path, StringComparison.OrdinalIgnoreCase));
             MapControl.SelectedNode = null;
             MapControl.RefreshLayout();
-            RefreshTopList(_currentViewNode);
+            RefreshSideData(_currentViewNode);
+            RefreshCollectorUi();
             _main.ShowToast($"Удалено навсегда: {name}");
         }
         else

@@ -26,6 +26,10 @@ public sealed class TreemapControl : FrameworkElement
         DependencyProperty.Register(nameof(SelectedNode), typeof(TreemapNode), typeof(TreemapControl),
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty CategoryFilterProperty =
+        DependencyProperty.Register(nameof(CategoryFilter), typeof(SpaceCategory?), typeof(TreemapControl),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public TreemapNode? RootNode
     {
         get => (TreemapNode?)GetValue(RootNodeProperty);
@@ -44,8 +48,15 @@ public sealed class TreemapControl : FrameworkElement
         set => SetValue(SelectedNodeProperty, value);
     }
 
+    public SpaceCategory? CategoryFilter
+    {
+        get => (SpaceCategory?)GetValue(CategoryFilterProperty);
+        set => SetValue(CategoryFilterProperty, value);
+    }
+
     public event EventHandler<TreemapNode>? DrillDownRequested;
     public event EventHandler<TreemapNode>? OpenInExplorerRequested;
+    public event EventHandler<TreemapNode>? CollectRequested;
     public event EventHandler<TreemapNode>? QuarantineRequested;
     public event EventHandler<TreemapNode>? DeleteRequested;
     public event EventHandler<TreemapNode>? CopyPathRequested;
@@ -76,6 +87,7 @@ public sealed class TreemapControl : FrameworkElement
     private static readonly SolidColorBrush LabelBrush = FreezeBrush(0xEC, 0xEC, 0xF1);
     private static readonly SolidColorBrush SubLabelBrush = FreezeBrush(0xB8, 0xB8, 0xC4);
     private static readonly SolidColorBrush HoverOverlayBrush = FreezeBrushA(0x28, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush DimOverlayBrush = FreezeBrushA(0xA8, 0x12, 0x12, 0x14);
     private static readonly SolidColorBrush SelectedBorderBrush = FreezeBrush(0xC6, 0x8B, 0x4B);
     private static readonly SolidColorBrush HoverBorderBrush = FreezeBrush(0x9A, 0x9A, 0xA8);
     private static readonly SolidColorBrush TileBorderBrush = FreezeBrush(0x17, 0x17, 0x19);
@@ -223,6 +235,15 @@ public sealed class TreemapControl : FrameworkElement
 
     private void DrawHighlight(DrawingContext dc, Rect rect, TreemapNode node)
     {
+        var catFilter = CategoryFilter;
+        if (catFilter.HasValue && !node.IsDirectory && !node.IsSyntheticOther && node.Category != catFilter.Value)
+        {
+            dc.DrawRectangle(DimOverlayBrush, null, rect);
+        }
+        else if (catFilter.HasValue && !node.IsDirectory && node.Category == catFilter.Value)
+        {
+            dc.DrawRectangle(null, HoverPen, rect);
+        }
         if (ReferenceEquals(_hoveredNode, node))
         {
             dc.DrawRectangle(HoverOverlayBrush, HoverPen, rect);
@@ -391,6 +412,10 @@ public sealed class TreemapControl : FrameworkElement
             var copy = new MenuItem { Header = "Скопировать путь" };
             copy.Click += (_, _) => CopyPathRequested?.Invoke(this, hit);
             menu.Items.Add(copy);
+
+            var collect = new MenuItem { Header = "В корзину сбора" };
+            collect.Click += (_, _) => CollectRequested?.Invoke(this, hit);
+            menu.Items.Add(collect);
 
             menu.Items.Add(new Separator());
 
