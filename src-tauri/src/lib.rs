@@ -88,12 +88,14 @@ fn resolve_dropped_item(path: String) -> DropMatchResult {
 #[tauri::command]
 async fn run_uninstaller(
     state: State<'_, AppState>,
-    program: InstalledProgram,
-) -> Result<String, String> {
+    program_id: String,
+) -> Result<UninstallOutcome, String> {
     let paths = state.paths.clone();
-    tauri::async_runtime::spawn_blocking(move || uninstaller::run_native_uninstaller(&paths, &program))
-        .await
-        .map_err(|e| format!("Ошибка потока деинсталлятора: {}", e))?
+    tauri::async_runtime::spawn_blocking(move || {
+        uninstaller::run_native_uninstaller_by_id(&paths, &program_id)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока деинсталлятора: {}", e))?
 }
 
 #[tauri::command]
@@ -106,7 +108,7 @@ fn create_app_backup(
 }
 
 #[tauri::command]
-fn list_backups(state: State<'_, AppState>) -> Vec<BackupItem> {
+fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupItem>, String> {
     backups::list(&state.paths)
 }
 
@@ -155,7 +157,7 @@ async fn execute_cleanup(
     let paths = state.paths.clone();
     tauri::async_runtime::spawn_blocking(move || scanner::execute_cleanup(&paths, request))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -206,7 +208,7 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn list_quarantine(state: State<'_, AppState>) -> Vec<QuarantineItem> {
+fn list_quarantine(state: State<'_, AppState>) -> Result<Vec<QuarantineItem>, String> {
     quarantine::list(&state.paths)
 }
 
@@ -266,6 +268,16 @@ pub fn run(paths: PortablePaths) {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
+        .on_window_event(|window, event| {
+            // Closing the main window exits Atlas cleanly by also closing the secondary treemap window.
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { .. } = event {
+                    if let Some(treemap) = window.app_handle().get_webview_window("treemap") {
+                        let _ = treemap.close();
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_overview,
             get_settings,

@@ -194,11 +194,30 @@ pub struct CleanupActionItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CleanupItemError {
+    pub path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExecuteCleanupResult {
     pub succeeded: usize,
     pub failed: usize,
     pub freed_bytes: u64,
+    pub same_volume_quarantined_bytes: u64,
+    pub succeeded_paths: Vec<String>,
+    pub failed_items: Vec<CleanupItemError>,
     pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UninstallOutcome {
+    pub status: String, // "completed" | "cancelled" | "reboot_required" | "failed"
+    pub exit_code: Option<i32>,
+    pub message: String,
+    pub program_still_installed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

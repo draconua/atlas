@@ -17,6 +17,7 @@ import type {
   ScanResult,
   StartupEntry,
   TreemapScanResult,
+  UninstallOutcome,
 } from "./types";
 
 export const api = {
@@ -31,8 +32,8 @@ export const api = {
     invoke<ProgramDetail>("inspect_program", { program }),
   resolveDroppedItem: (path: string) =>
     invoke<DropMatchResult>("resolve_dropped_item", { path }),
-  runUninstaller: (program: InstalledProgram) =>
-    invoke<string>("run_uninstaller", { program }),
+  runUninstaller: (programId: string) =>
+    invoke<UninstallOutcome>("run_uninstaller", { programId }),
   createAppBackup: (appName: string, sourcePaths: string[]) =>
     invoke<BackupItem>("create_app_backup", { appName, sourcePaths }),
   listBackups: () => invoke<BackupItem[]>("list_backups"),

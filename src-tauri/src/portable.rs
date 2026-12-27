@@ -108,20 +108,55 @@ fn detect_dev_root(exe_dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Atomically writes bytes to `path` using a sibling temp file + OS replace-existing rename
+/// so the previous file is never deleted before the new version is safely on disk.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Не удалось создать папку {}: {}", parent.display(), e))?;
     }
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, bytes)
-        .map_err(|e| format!("Не удалось записать {}: {}", tmp.display(), e))?;
-    if path.exists() {
-        fs::remove_file(path)
-            .map_err(|e| format!("Не удалось обновить {}: {}", path.display(), e))?;
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp)
+            .map_err(|e| format!("Не удалось создать временный файл {}: {}", tmp.display(), e))?;
+        f.write_all(bytes)
+            .map_err(|e| format!("Не удалось записать {}: {}", tmp.display(), e))?;
+        f.sync_all()
+            .map_err(|e| format!("Не удалось сбросить буфер {}: {}", tmp.display(), e))?;
     }
-    fs::rename(&tmp, path)
-        .map_err(|e| format!("Не удалось переместить временный файл {}: {}", path.display(), e))
+
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src_w: Vec<u16> = OsStr::new(&tmp).encode_wide().chain(Some(0)).collect();
+        let dst_w: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+        let ok = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok == 0 {
+            let err = std::io::Error::last_os_error();
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Не удалось атомарно обновить {}: {}", path.display(), err));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        fs::rename(&tmp, path).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("Не удалось обновить {}: {}", path.display(), e)
+        })
+    }
 }
 
 pub fn dir_size_and_count(path: &Path) -> (u64, u64) {

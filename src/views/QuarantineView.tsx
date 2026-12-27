@@ -23,6 +23,8 @@ export function QuarantineView({ onChanged, onToast }: QuarantineViewProps) {
       const [q, b] = await Promise.all([api.listQuarantine(), api.listBackups()]);
       setItems(q);
       setBackups(b);
+    } catch (e) {
+      onToast(`Ошибка чтения карантина или копий: ${String(e)}`);
     } finally {
       setLoading(false);
     }

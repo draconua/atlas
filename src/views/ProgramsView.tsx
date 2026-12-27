@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchiveRestore,
   FolderOpen,
@@ -50,6 +50,7 @@ export function ProgramsView({
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [actionMode, setActionMode] = useState<"quarantine" | "delete">("quarantine");
+  const inspectSeqRef = useRef(0);
 
   const loadPrograms = async () => {
     setLoadingList(true);
@@ -103,22 +104,24 @@ export function ProgramsView({
   }, [dropMatch]);
 
   const selectProgram = async (prog: InstalledProgram) => {
+    const seq = ++inspectSeqRef.current;
     setSelected(prog);
+    setDetail(null);
+    setSelectedPaths(new Set());
     setLoadingDetail(true);
     try {
       const info = await api.inspectProgram(prog);
+      // Discard stale responses if user clicked another program while scanning.
+      if (inspectSeqRef.current !== seq) return;
       setDetail(info);
-      setSelectedPaths(
-        new Set(
-          info.candidates
-            .filter((c) => c.kind !== "registry" && c.confidence === "high")
-            .map((c) => c.path),
-        ),
-      );
+      setSelectedPaths(new Set());
     } catch (e) {
+      if (inspectSeqRef.current !== seq) return;
       onToast(`Не удалось проанализировать программу: ${String(e)}`);
     } finally {
-      setLoadingDetail(false);
+      if (inspectSeqRef.current === seq) {
+        setLoadingDetail(false);
+      }
     }
   };
 
@@ -187,10 +190,14 @@ export function ProgramsView({
     if (!selected?.uninstallString) return;
     setUninstalling(true);
     try {
-      const msg = await api.runUninstaller(selected);
-      onToast(`${msg}. Atlas повторно проверяет оставшиеся файлы…`);
-      await loadPrograms();
-      await selectProgram(selected);
+      const outcome = await api.runUninstaller(selected.id);
+      if (outcome.status === "cancelled") {
+        onToast(outcome.message);
+      } else {
+        onToast(`${outcome.message}. Обновляю список остатков…`);
+        await loadPrograms();
+        await selectProgram(selected);
+      }
       onChanged();
     } catch (e) {
       onToast(`Не удалось запустить деинсталлятор: ${String(e)}`);
@@ -212,10 +219,15 @@ export function ProgramsView({
           kind: c.isDir ? "folder" : "file",
         })),
       });
-      onToast(
-        `${actionMode === "quarantine" ? "В карантин" : "Удалено"}: ${res.succeeded} · ${formatBytes(res.freedBytes)}` +
-          (res.failed > 0 ? ` · Ошибок: ${res.failed}` : ""),
-      );
+      const parts = [
+        `${actionMode === "quarantine" ? "В карантин" : "Удалено"}: ${res.succeeded}`,
+      ];
+      if (res.freedBytes > 0) parts.push(`освобождено ${formatBytes(res.freedBytes)}`);
+      if (res.sameVolumeQuarantinedBytes > 0) {
+        parts.push(`в карантине на том же диске: ${formatBytes(res.sameVolumeQuarantinedBytes)}`);
+      }
+      if (res.failed > 0) parts.push(`ошибок: ${res.failed}`);
+      onToast(parts.join(" · "));
       await selectProgram(selected);
       onChanged();
     } catch (e) {
@@ -494,15 +506,28 @@ export function ProgramsView({
                           {!isReg && (
                             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
                               <span className="row-size">{formatBytes(cand.sizeBytes)}</span>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                style={{ padding: "2px 6px" }}
-                                onClick={() => api.revealInExplorer(cand.path)}
-                                title="Показать в Проводнике"
-                              >
-                                <FolderOpen size={13} />
-                              </button>
+                              <div style={{ display: "flex", gap: 4 }}>
+                                {cand.isDir && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ padding: "2px 6px" }}
+                                    onClick={() => onOpenTreemap(cand.path)}
+                                    title="Открыть папку на карте пространства"
+                                  >
+                                    <HardDrive size={13} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  style={{ padding: "2px 6px" }}
+                                  onClick={() => api.revealInExplorer(cand.path)}
+                                  title="Показать в Проводнике"
+                                >
+                                  <FolderOpen size={13} />
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>

@@ -3,7 +3,8 @@ use crate::portable::{dir_size_and_count, PortablePaths};
 use crate::quarantine;
 use crate::safety;
 use crate::types::{
-    AtlasSettings, CleanupItem, ExecuteCleanupRequest, ExecuteCleanupResult, ScanResult,
+    AtlasSettings, CleanupItem, CleanupItemError, ExecuteCleanupRequest, ExecuteCleanupResult,
+    ScanResult,
 };
 use crate::uninstaller::resolve_lnk_targets;
 use chrono::{DateTime, Utc};
@@ -543,16 +544,29 @@ pub fn scan_broken_shortcuts() -> ScanResult {
     }
 }
 
-pub fn execute_cleanup(paths: &PortablePaths, req: ExecuteCleanupRequest) -> ExecuteCleanupResult {
+pub fn execute_cleanup(
+    paths: &PortablePaths,
+    req: ExecuteCleanupRequest,
+) -> Result<ExecuteCleanupResult, String> {
+    let mode = req.mode.as_str();
+    if mode != "quarantine" && mode != "delete" {
+        return Err(format!(
+            "Неизвестный режим очистки: «{}». Допустимы только quarantine или delete.",
+            req.mode
+        ));
+    }
+
     let mut succeeded = 0usize;
     let mut failed = 0usize;
     let mut freed_bytes = 0u64;
+    let mut same_volume_quarantined_bytes = 0u64;
+    let mut succeeded_paths = Vec::new();
+    let mut failed_items = Vec::new();
     let mut errors = Vec::new();
     let mut seen = HashSet::new();
 
     for item in req.items {
         if item.kind.as_deref() == Some("registry") {
-            // Do not silently delete registry entries here; log note cleanly.
             continue;
         }
         let norm = item.path.to_lowercase();
@@ -560,14 +574,23 @@ pub fn execute_cleanup(paths: &PortablePaths, req: ExecuteCleanupRequest) -> Exe
             continue;
         }
         let target = Path::new(&item.path);
-        if req.mode == "quarantine" {
+        if mode == "quarantine" {
             match quarantine::move_to_quarantine(paths, target, &item.reason, &item.source) {
-                Ok(q) => {
+                Ok(outcome) => {
                     succeeded += 1;
-                    freed_bytes += q.size_bytes;
+                    succeeded_paths.push(item.path.clone());
+                    if outcome.same_volume {
+                        same_volume_quarantined_bytes += outcome.item.size_bytes;
+                    } else {
+                        freed_bytes += outcome.item.size_bytes;
+                    }
                 }
                 Err(e) => {
                     failed += 1;
+                    failed_items.push(CleanupItemError {
+                        path: item.path.clone(),
+                        error: e.clone(),
+                    });
                     errors.push(e.clone());
                     let _ = journal::append(
                         paths,
@@ -583,6 +606,10 @@ pub fn execute_cleanup(paths: &PortablePaths, req: ExecuteCleanupRequest) -> Exe
         } else {
             if let Err(e) = safety::validate_removable_path(target, paths) {
                 failed += 1;
+                failed_items.push(CleanupItemError {
+                    path: item.path.clone(),
+                    error: e.clone(),
+                });
                 errors.push(e.clone());
                 let _ = journal::append(
                     paths,
@@ -604,6 +631,7 @@ pub fn execute_cleanup(paths: &PortablePaths, req: ExecuteCleanupRequest) -> Exe
             match res {
                 Ok(()) => {
                     succeeded += 1;
+                    succeeded_paths.push(item.path.clone());
                     freed_bytes += sz;
                     let _ = journal::append(
                         paths,
@@ -618,6 +646,10 @@ pub fn execute_cleanup(paths: &PortablePaths, req: ExecuteCleanupRequest) -> Exe
                 Err(e) => {
                     failed += 1;
                     let msg = format!("{}: {}", item.path, e);
+                    failed_items.push(CleanupItemError {
+                        path: item.path.clone(),
+                        error: msg.clone(),
+                    });
                     errors.push(msg.clone());
                     let _ = journal::append(
                         paths,
@@ -633,12 +665,15 @@ pub fn execute_cleanup(paths: &PortablePaths, req: ExecuteCleanupRequest) -> Exe
         }
     }
 
-    ExecuteCleanupResult {
+    Ok(ExecuteCleanupResult {
         succeeded,
         failed,
         freed_bytes,
+        same_volume_quarantined_bytes,
+        succeeded_paths,
+        failed_items,
         errors,
-    }
+    })
 }
 
 fn collect_folder_children(

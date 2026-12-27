@@ -2,6 +2,7 @@ use crate::journal;
 use crate::portable::{dir_size_and_count, PortablePaths};
 use crate::types::{
     DriveUsageForApp, DropMatchResult, InstalledProgram, LeftoverCandidate, ProgramDetail,
+    UninstallOutcome,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -223,9 +224,9 @@ pub fn find_leftover_candidates(program: &InstalledProgram) -> Vec<LeftoverCandi
         let local_p = PathBuf::from(&local);
         search_roots.push((
             local_p.clone(),
-            "Локальные данные и кэш (AppData\\Local)",
-            "cache",
-            false,
+            "Локальные данные приложения (AppData\\Local — может содержать профиль или кэш)",
+            "data",
+            true,
         ));
         search_roots.push((
             local_p.join("Programs"),
@@ -358,26 +359,26 @@ pub fn resolve_dropped_path(dropped_path: &str) -> DropMatchResult {
 
     let programs = list_installed_programs();
     let probe = resolved.as_deref().unwrap_or(dropped_path);
-    let probe_lower = probe.to_lowercase();
     let probe_stem = Path::new(probe)
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     let probe_norm = normalize_token(&probe_stem);
 
-    // 1. Try install location match
+    // 1. Try install location match using proper path component comparison
+    let probe_path = Path::new(probe);
     let matched = programs
         .iter()
         .find(|prog| {
             if let Some(loc) = &prog.install_location {
-                let loc_l = loc.to_lowercase();
-                if probe_lower.starts_with(&loc_l) {
+                let loc_path = Path::new(loc);
+                if probe_path.starts_with(loc_path) {
                     return true;
                 }
             }
             if let Some(icon) = &prog.display_icon {
                 let icon_l = icon.to_lowercase();
-                if !probe_stem.is_empty() && icon_l.contains(&probe_stem.to_lowercase()) {
+                if probe_stem.len() >= 4 && icon_l.contains(&probe_stem.to_lowercase()) {
                     return true;
                 }
             }
@@ -442,7 +443,18 @@ pub fn resolve_dropped_path(dropped_path: &str) -> DropMatchResult {
     }
 }
 
-pub fn run_native_uninstaller(paths: &PortablePaths, program: &InstalledProgram) -> Result<String, String> {
+/// Re-reads the installed program record from Windows Registry by `program_id`
+/// so command execution never trusts arbitrary strings sent from the WebView.
+pub fn run_native_uninstaller_by_id(
+    paths: &PortablePaths,
+    program_id: &str,
+) -> Result<UninstallOutcome, String> {
+    let programs = list_installed_programs();
+    let program = programs
+        .into_iter()
+        .find(|p| p.id == program_id)
+        .ok_or_else(|| "Программа не найдена в реестре Windows (возможно, уже удалена)".to_string())?;
+
     let cmd_str = program
         .uninstall_string
         .as_deref()
@@ -468,26 +480,54 @@ pub fn run_native_uninstaller(paths: &PortablePaths, program: &InstalledProgram)
         .status()
         .map_err(|e| format!("Не удалось запустить деинсталлятор ({}): {}", exe, e))?;
 
-    let msg = if status.success() {
-        "Штатный деинсталлятор завершён успешно".to_string()
-    } else {
-        format!(
-            "Штатный деинсталлятор завершился с кодом {}",
-            status.code().unwrap_or(-1)
-        )
+    let code = status.code();
+    let still_installed = list_installed_programs().iter().any(|p| p.id == program_id);
+    let (outcome_status, msg, log_status) = match code {
+        Some(0) => (
+            "completed",
+            if still_installed {
+                "Деинсталлятор завершился, но запись ещё остаётся в реестре".to_string()
+            } else {
+                "Штатное удаление завершено успешно".to_string()
+            },
+            "ok",
+        ),
+        Some(3010) | Some(1641) => (
+            "reboot_required",
+            "Штатное удаление завершено, но для полного эффекта требуется перезагрузка Windows".to_string(),
+            "warning",
+        ),
+        Some(1602) | Some(1223) => (
+            "cancelled",
+            "Удаление было отменено пользователем".to_string(),
+            "warning",
+        ),
+        _ => (
+            "failed",
+            format!(
+                "Деинсталлятор завершился с кодом {}",
+                code.unwrap_or(-1)
+            ),
+            "warning",
+        ),
     };
 
     let _ = journal::append(
         paths,
         "uninstall",
         "Запуск штатного удаления",
-        if status.success() { "ok" } else { "warning" },
+        log_status,
         Some(&program.name),
         &msg,
         program.estimated_size_bytes,
     );
 
-    Ok(msg)
+    Ok(UninstallOutcome {
+        status: outcome_status.to_string(),
+        exit_code: code,
+        message: msg,
+        program_still_installed: still_installed,
+    })
 }
 
 /// Resolves a batch of `.lnk` files to their target paths via one safe PowerShell COM call.
@@ -571,6 +611,7 @@ fn build_match_tokens(name: &str, publisher: Option<&str>) -> Vec<(String, Strin
     // Returns (normalized_token, display_token, is_primary)
     let mut out = Vec::new();
     let cleaned_name = strip_version_noise(name);
+    // First token is the full cleaned app name (eligible for `high` confidence exact match)
     let norm_full = normalize_token(&cleaned_name);
     if norm_full.len() >= 3 {
         out.push((norm_full, cleaned_name.clone(), true));
@@ -590,8 +631,9 @@ fn build_match_tokens(name: &str, publisher: Option<&str>) -> Vec<(String, Strin
     for word in cleaned_name.split(|c: char| !c.is_alphanumeric()) {
         let w = word.trim();
         let wn = normalize_token(w);
+        // Individual words are secondary (at most `medium`) so they never auto-select another app's folder!
         if wn.len() >= 4 && !stop_words.contains(wn.as_str()) && !out.iter().any(|x| x.0 == wn) {
-            out.push((wn, w.to_string(), true));
+            out.push((wn, w.to_string(), false));
         }
     }
 

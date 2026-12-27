@@ -7,27 +7,73 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use uuid::Uuid;
 
-pub fn list(paths: &PortablePaths) -> Vec<QuarantineItem> {
-    let Ok(raw) = fs::read_to_string(&paths.quarantine_manifest) else {
-        return Vec::new();
-    };
-    let mut items: Vec<QuarantineItem> = serde_json::from_str(&raw).unwrap_or_default();
-    items.sort_by(|a, b| b.quarantined_at.cmp(&a.quarantined_at));
-    items
+/// Serializes all quarantine manifest and slot mutations within the process.
+static QUARANTINE_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn list(paths: &PortablePaths) -> Result<Vec<QuarantineItem>, String> {
+    let _guard = QUARANTINE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    load_manifest_unlocked(paths)
 }
 
-fn save_manifest(paths: &PortablePaths, items: &[QuarantineItem]) -> Result<(), String> {
+pub fn list_or_empty(paths: &PortablePaths) -> Vec<QuarantineItem> {
+    list(paths).unwrap_or_default()
+}
+
+fn load_manifest_unlocked(paths: &PortablePaths) -> Result<Vec<QuarantineItem>, String> {
+    if !paths.quarantine_manifest.exists() {
+        return Ok(recover_from_slots_unlocked(paths));
+    }
+    let raw = fs::read_to_string(&paths.quarantine_manifest)
+        .map_err(|e| format!("Не удалось прочитать manifest карантина: {}", e))?;
+    let mut items: Vec<QuarantineItem> = serde_json::from_str(&raw).map_err(|e| {
+        format!(
+            "Файл manifest.json карантина повреждён ({}). Перезапись заблокирована для сохранности данных.",
+            e
+        )
+    })?;
+    items.sort_by(|a, b| b.quarantined_at.cmp(&a.quarantined_at));
+    Ok(items)
+}
+
+/// If manifest is missing, scans slot `meta.json` files so quarantined items are recoverable.
+fn recover_from_slots_unlocked(paths: &PortablePaths) -> Vec<QuarantineItem> {
+    let Ok(rd) = fs::read_dir(&paths.quarantine_dir) else {
+        return Vec::new();
+    };
+    let mut recovered = Vec::new();
+    for entry in rd.flatten() {
+        let meta_path = entry.path().join("meta.json");
+        let payload = entry.path().join("payload");
+        if meta_path.exists() && payload.exists() {
+            if let Ok(raw) = fs::read_to_string(&meta_path) {
+                if let Ok(item) = serde_json::from_str::<QuarantineItem>(&raw) {
+                    recovered.push(item);
+                }
+            }
+        }
+    }
+    recovered.sort_by(|a, b| b.quarantined_at.cmp(&a.quarantined_at));
+    recovered
+}
+
+fn save_manifest_unlocked(paths: &PortablePaths, items: &[QuarantineItem]) -> Result<(), String> {
     let json = serde_json::to_string_pretty(items)
         .map_err(|e| format!("Ошибка сериализации карантина: {}", e))?;
     atomic_write(&paths.quarantine_manifest, json.as_bytes())
 }
 
 pub fn summary(paths: &PortablePaths) -> (usize, u64) {
-    let items = list(paths);
+    let items = list_or_empty(paths);
     let total: u64 = items.iter().map(|i| i.size_bytes).sum();
     (items.len(), total)
+}
+
+pub struct QuarantineOutcome {
+    pub item: QuarantineItem,
+    pub same_volume: bool,
 }
 
 pub fn move_to_quarantine(
@@ -35,9 +81,13 @@ pub fn move_to_quarantine(
     target: &Path,
     reason: &str,
     source: &str,
-) -> Result<QuarantineItem, String> {
+) -> Result<QuarantineOutcome, String> {
+    let _guard = QUARANTINE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     paths.ensure_dirs()?;
     safety::validate_removable_path(target, paths)?;
+
+    // Ensure existing manifest is valid BEFORE touching user files!
+    let mut items = load_manifest_unlocked(paths)?;
 
     let id = Uuid::new_v4().to_string();
     let is_dir = target.is_dir();
@@ -52,18 +102,13 @@ pub fn move_to_quarantine(
         None
     };
 
-    let slot_dir = paths.quarantine_dir.join(&id);
-    fs::create_dir_all(&slot_dir)
-        .map_err(|e| format!("Не удалось создать ячейку карантина: {}", e))?;
-    let dest = slot_dir.join("payload");
-
-    move_path(target, &dest, is_dir).map_err(|e| {
-        let _ = fs::remove_dir_all(&slot_dir);
-        e
-    })?;
+    let same_volume = match (safety::extract_volume(target), safety::extract_volume(&paths.quarantine_dir)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    };
 
     let item = QuarantineItem {
-        id,
+        id: id.clone(),
         original_path: target.to_string_lossy().to_string(),
         name,
         is_dir,
@@ -74,9 +119,46 @@ pub fn move_to_quarantine(
         sha256,
     };
 
-    let mut items = list(paths);
+    let slot_dir = paths.quarantine_dir.join(&id);
+    fs::create_dir_all(&slot_dir)
+        .map_err(|e| format!("Не удалось создать ячейку карантина: {}", e))?;
+
+    // Write durable per-slot metadata BEFORE moving payload so crash recovery always knows origin.
+    let meta_json = serde_json::to_string_pretty(&item)
+        .map_err(|e| format!("Ошибка сериализации meta.json: {}", e))?;
+    atomic_write(&slot_dir.join("meta.json"), meta_json.as_bytes())?;
+
+    let dest = slot_dir.join("payload");
+    let move_res = move_path_safe(target, &dest, is_dir);
+    match move_res {
+        Ok(()) => {}
+        Err(MoveError::BeforeSourceDelete(e)) => {
+            // Safe to remove empty/incomplete copy because source was untouched.
+            let _ = fs::remove_dir_all(&slot_dir);
+            return Err(e);
+        }
+        Err(MoveError::DuringSourceDelete(e)) => {
+            // CRITICAL: Keep the verified quarantine copy intact and record it in manifest!
+            items.push(item.clone());
+            let _ = save_manifest_unlocked(paths, &items);
+            let _ = journal::append(
+                paths,
+                "quarantine",
+                "Частичный перенос в карантин (копия сохранена)",
+                "warning",
+                Some(&item.original_path),
+                &e,
+                size_bytes,
+            );
+            return Err(format!(
+                "Копия сохранена в карантине, но исходный объект не удалился полностью: {}",
+                e
+            ));
+        }
+    }
+
     items.push(item.clone());
-    save_manifest(paths, &items)?;
+    save_manifest_unlocked(paths, &items)?;
 
     let _ = journal::append(
         paths,
@@ -84,20 +166,26 @@ pub fn move_to_quarantine(
         "Перемещено в карантин",
         "ok",
         Some(&item.original_path),
-        reason,
+        if same_volume {
+            "На том же диске — место освободится после очистки карантина"
+        } else {
+            reason
+        },
         size_bytes,
     );
 
-    Ok(item)
+    Ok(QuarantineOutcome { item, same_volume })
 }
 
 pub fn restore(paths: &PortablePaths, id: &str) -> Result<String, String> {
-    let mut items = list(paths);
+    let _guard = QUARANTINE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut items = load_manifest_unlocked(paths)?;
     let Some(pos) = items.iter().position(|i| i.id == id) else {
         return Err("Элемент не найден в карантине".to_string());
     };
     let item = items[pos].clone();
-    let payload = paths.quarantine_dir.join(&item.id).join("payload");
+    let slot_dir = paths.quarantine_dir.join(&item.id);
+    let payload = slot_dir.join("payload");
     if !payload.exists() {
         return Err("Данные элемента отсутствуют в папке карантина".to_string());
     }
@@ -109,11 +197,21 @@ pub fn restore(paths: &PortablePaths, id: &str) -> Result<String, String> {
     }
 
     let dest = avoid_overwrite(&original);
-    move_path(&payload, &dest, item.is_dir)?;
-    let _ = fs::remove_dir_all(paths.quarantine_dir.join(&item.id));
+    match move_path_safe(&payload, &dest, item.is_dir) {
+        Ok(()) => {}
+        Err(MoveError::BeforeSourceDelete(e)) => return Err(e),
+        Err(MoveError::DuringSourceDelete(e)) => {
+            return Err(format!(
+                "Файлы восстановлены в {}, но не удалось очистить ячейку карантина: {}",
+                dest.display(),
+                e
+            ));
+        }
+    }
 
     items.remove(pos);
-    save_manifest(paths, &items)?;
+    save_manifest_unlocked(paths, &items)?;
+    let _ = fs::remove_dir_all(&slot_dir);
 
     let dest_str = dest.to_string_lossy().to_string();
     let _ = journal::append(
@@ -129,7 +227,8 @@ pub fn restore(paths: &PortablePaths, id: &str) -> Result<String, String> {
 }
 
 pub fn delete_permanently(paths: &PortablePaths, id: &str) -> Result<u64, String> {
-    let mut items = list(paths);
+    let _guard = QUARANTINE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut items = load_manifest_unlocked(paths)?;
     let Some(pos) = items.iter().position(|i| i.id == id) else {
         return Err("Элемент не найден в карантине".to_string());
     };
@@ -139,7 +238,7 @@ pub fn delete_permanently(paths: &PortablePaths, id: &str) -> Result<u64, String
         fs::remove_dir_all(&slot_dir)
             .map_err(|e| format!("Не удалось удалить ячейку карантина: {}", e))?;
     }
-    save_manifest(paths, &items)?;
+    save_manifest_unlocked(paths, &items)?;
 
     let _ = journal::append(
         paths,
@@ -153,30 +252,57 @@ pub fn delete_permanently(paths: &PortablePaths, id: &str) -> Result<u64, String
     Ok(item.size_bytes)
 }
 
-pub fn move_path(src: &Path, dst: &Path, is_dir: bool) -> Result<(), String> {
+enum MoveError {
+    BeforeSourceDelete(String),
+    DuringSourceDelete(String),
+}
+
+fn move_path_safe(src: &Path, dst: &Path, is_dir: bool) -> Result<(), MoveError> {
     if fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    // Cross-volume fallback: copy then remove source
+    // Cross-volume fallback: STRICT copy with verification BEFORE touching source!
     if is_dir {
-        copy_dir_recursive(src, dst)?;
+        let (copied_bytes, copied_files) =
+            copy_dir_strict(src, dst).map_err(MoveError::BeforeSourceDelete)?;
+        let (src_bytes, src_files) = verify_dir_counts(src).map_err(MoveError::BeforeSourceDelete)?;
+        if copied_bytes != src_bytes || copied_files != src_files {
+            return Err(MoveError::BeforeSourceDelete(format!(
+                "Проверка копии не прошла ({} файлов/{} Б вместо {} файлов/{} Б) — исходная папка сохранена.",
+                copied_files, copied_bytes, src_files, src_bytes
+            )));
+        }
         fs::remove_dir_all(src).map_err(|e| {
-            format!(
-                "Скопировано, но не удалось удалить исходную папку {}: {}",
+            MoveError::DuringSourceDelete(format!(
+                "Не удалось удалить исходную папку {}: {}",
                 src.display(),
                 e
-            )
+            ))
         })?;
     } else {
-        fs::copy(src, dst)
-            .map_err(|e| format!("Не удалось скопировать файл {}: {}", src.display(), e))?;
-        fs::remove_file(src)
-            .map_err(|e| format!("Не удалось удалить исходный файл {}: {}", src.display(), e))?;
+        let src_len = fs::metadata(src)
+            .map_err(|e| MoveError::BeforeSourceDelete(e.to_string()))?
+            .len();
+        let copied_len = fs::copy(src, dst)
+            .map_err(|e| MoveError::BeforeSourceDelete(format!("Не удалось скопировать {}: {}", src.display(), e)))?;
+        if copied_len != src_len {
+            return Err(MoveError::BeforeSourceDelete(
+                "Размер скопированного файла не совпал — исходный файл сохранён.".to_string(),
+            ));
+        }
+        fs::remove_file(src).map_err(|e| {
+            MoveError::DuringSourceDelete(format!(
+                "Не удалось удалить исходный файл {}: {}",
+                src.display(),
+                e
+            ))
+        })?;
     }
     Ok(())
 }
 
-pub fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(u64, usize), String> {
+/// Strictly copies a directory tree: refuses symlinks/reparse points and propagates EVERY I/O error.
+pub fn copy_dir_strict(src: &Path, dst: &Path) -> Result<(u64, usize), String> {
     fs::create_dir_all(dst)
         .map_err(|e| format!("Не удалось создать папку {}: {}", dst.display(), e))?;
     let mut total_bytes = 0u64;
@@ -184,23 +310,26 @@ pub fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(u64, usize), String
 
     let entries = fs::read_dir(src)
         .map_err(|e| format!("Не удалось прочитать папку {}: {}", src.display(), e))?;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            format!("Ошибка перечисления содержимого {}: {}", src.display(), e)
+        })?;
         let entry_path = entry.path();
-        let meta = match fs::symlink_metadata(&entry_path) {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
-        // Skip symlinks during copy so we never escape source root
-        if meta.file_type().is_symlink() {
-            continue;
+        let meta = fs::symlink_metadata(&entry_path)
+            .map_err(|e| format!("Не удалось прочитать метаданные {}: {}", entry_path.display(), e))?;
+        if safety::is_link_or_reparse(&meta) {
+            return Err(format!(
+                "Обнаружена символическая ссылка или junction ({}) — копирование прервано ради целостности данных.",
+                entry_path.display()
+            ));
         }
         let target = dst.join(entry.file_name());
         if meta.is_dir() {
-            let (b, c) = copy_dir_recursive(&entry_path, &target)?;
+            let (b, c) = copy_dir_strict(&entry_path, &target)?;
             total_bytes += b;
             count += c;
         } else if meta.is_file() {
-            fs::copy(&entry_path, &target).map_err(|e| {
+            let copied = fs::copy(&entry_path, &target).map_err(|e| {
                 format!(
                     "Не удалось скопировать {} -> {}: {}",
                     entry_path.display(),
@@ -208,11 +337,35 @@ pub fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(u64, usize), String
                     e
                 )
             })?;
-            total_bytes += meta.len();
+            total_bytes += copied;
             count += 1;
         }
     }
     Ok((total_bytes, count))
+}
+
+fn verify_dir_counts(dir: &Path) -> Result<(u64, usize), String> {
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    let entries = fs::read_dir(dir)
+        .map_err(|e| format!("Не удалось проверить {}: {}", dir.display(), e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let p = entry.path();
+        let meta = fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
+        if safety::is_link_or_reparse(&meta) {
+            return Err(format!("Найдена ссылка внутри {}: {}", dir.display(), p.display()));
+        }
+        if meta.is_dir() {
+            let (b, f) = verify_dir_counts(&p)?;
+            bytes += b;
+            files += f;
+        } else if meta.is_file() {
+            bytes += meta.len();
+            files += 1;
+        }
+    }
+    Ok((bytes, files))
 }
 
 fn avoid_overwrite(original: &Path) -> PathBuf {

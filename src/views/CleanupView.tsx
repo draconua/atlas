@@ -101,6 +101,28 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
   const handleExecute = async () => {
     setConfirmOpen(false);
     if (queueItems.length === 0) return;
+
+    // Duplicate safety check: never silently remove ALL copies in a duplicate group.
+    const dupGroups = new Map<string, number>();
+    const dupResult = results.duplicates;
+    if (dupResult) {
+      for (const it of dupResult.items) {
+        if (it.groupId) dupGroups.set(it.groupId, (dupGroups.get(it.groupId) ?? 0) + 1);
+      }
+      const queuedByGroup = new Map<string, number>();
+      for (const q of queueItems) {
+        if (q.category === "duplicates" && q.groupId) {
+          queuedByGroup.set(q.groupId, (queuedByGroup.get(q.groupId) ?? 0) + 1);
+        }
+      }
+      for (const [gid, count] of queuedByGroup.entries()) {
+        if ((dupGroups.get(gid) ?? 0) > 0 && count >= (dupGroups.get(gid) ?? 0)) {
+          onToast(`В группе дубликатов #${gid.slice(0, 6)} выбраны все копии — снимите галочку хотя бы с одной.`);
+          return;
+        }
+      }
+    }
+
     try {
       const res = await api.executeCleanup({
         mode,
@@ -111,27 +133,37 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
           kind: i.isDir ? "folder" : "file",
         })),
       });
-      const clearedPaths = new Set(queueItems.map((i) => i.path));
-      if (res.failed === 0) {
-        onQueueChange(new Map());
-      }
+      const succeededSet = new Set(res.succeededPaths);
+      // Remove only succeeded items from queue so failed items stay visible for retry/review.
+      const nextQueue = new Map(queue);
+      for (const p of succeededSet) nextQueue.delete(p);
+      onQueueChange(nextQueue);
+
       setResults((prev) => {
         const copy = { ...prev };
         for (const k of Object.keys(copy) as TabId[]) {
           const r = copy[k];
-          if (r && res.failed === 0) {
+          if (r && succeededSet.size > 0) {
             copy[k] = {
               ...r,
-              items: r.items.filter((it) => !clearedPaths.has(it.path)),
+              items: r.items.filter((it) => !succeededSet.has(it.path)),
             };
           }
         }
         return copy;
       });
-      onToast(
-        `${mode === "quarantine" ? "Перемещено в карантин" : "Удалено"}: ${res.succeeded} (${formatBytes(res.freedBytes)})` +
-          (res.failed > 0 ? ` · Ошибок: ${res.failed}` : ""),
-      );
+      const parts = [
+        `${mode === "quarantine" ? "В карантин" : "Удалено"}: ${res.succeeded}`,
+      ];
+      if (res.freedBytes > 0) parts.push(`освобождено ${formatBytes(res.freedBytes)}`);
+      if (res.sameVolumeQuarantinedBytes > 0) {
+        parts.push(`в карантине на том же диске: ${formatBytes(res.sameVolumeQuarantinedBytes)}`);
+      }
+      if (res.failed > 0) {
+        const firstErr = res.failedItems[0]?.error ?? res.errors[0] ?? "";
+        parts.push(`ошибок: ${res.failed}${firstErr ? ` (${firstErr})` : ""}`);
+      }
+      onToast(parts.join(" · "));
       onChanged();
     } catch (e) {
       onToast(`Ошибка очистки: ${String(e)}`);

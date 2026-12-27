@@ -1,29 +1,66 @@
 use crate::journal;
 use crate::portable::{atomic_write, PortablePaths};
-use crate::quarantine::copy_dir_recursive;
+use crate::quarantine::copy_dir_strict;
 use crate::types::{BackupEntry, BackupItem};
 use chrono::Utc;
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 use uuid::Uuid;
 
-pub fn list(paths: &PortablePaths) -> Vec<BackupItem> {
-    let Ok(raw) = fs::read_to_string(&paths.backups_manifest) else {
-        return Vec::new();
-    };
-    let mut items: Vec<BackupItem> = serde_json::from_str(&raw).unwrap_or_default();
+static BACKUPS_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn list(paths: &PortablePaths) -> Result<Vec<BackupItem>, String> {
+    let _guard = BACKUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    load_manifest_unlocked(paths)
+}
+
+pub fn list_or_empty(paths: &PortablePaths) -> Vec<BackupItem> {
+    list(paths).unwrap_or_default()
+}
+
+fn load_manifest_unlocked(paths: &PortablePaths) -> Result<Vec<BackupItem>, String> {
+    if !paths.backups_manifest.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = fs::read_to_string(&paths.backups_manifest)
+        .map_err(|e| format!("Не удалось прочитать manifest резервных копий: {}", e))?;
+    let mut items: Vec<BackupItem> = serde_json::from_str(&raw).map_err(|e| {
+        format!(
+            "Файл manifest.json резервных копий повреждён ({}). Перезапись заблокирована.",
+            e
+        )
+    })?;
+    // Resolve portable relative folder names against current backups_dir so moving Atlas folder works!
+    for item in &mut items {
+        let p = Path::new(&item.backup_path);
+        if p.is_relative() {
+            item.backup_path = paths.backups_dir.join(p).to_string_lossy().to_string();
+        }
+    }
     items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    items
+    Ok(items)
 }
 
 pub fn summary(paths: &PortablePaths) -> (usize, u64) {
-    let items = list(paths);
+    let items = list_or_empty(paths);
     let total: u64 = items.iter().map(|i| i.total_bytes).sum();
     (items.len(), total)
 }
 
-fn save_manifest(paths: &PortablePaths, items: &[BackupItem]) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(items)
+fn save_manifest_unlocked(paths: &PortablePaths, items: &[BackupItem]) -> Result<(), String> {
+    // Store backup_path relative to backups_dir when inside it for full portability.
+    let portable_items: Vec<BackupItem> = items
+        .iter()
+        .map(|it| {
+            let mut copy = it.clone();
+            if let Ok(rel) = Path::new(&it.backup_path).strip_prefix(&paths.backups_dir) {
+                copy.backup_path = rel.to_string_lossy().to_string();
+            }
+            copy
+        })
+        .collect();
+    let json = serde_json::to_string_pretty(&portable_items)
         .map_err(|e| format!("Ошибка сериализации резервных копий: {}", e))?;
     atomic_write(&paths.backups_manifest, json.as_bytes())
 }
@@ -33,15 +70,19 @@ pub fn create_backup(
     app_name: &str,
     source_paths: &[String],
 ) -> Result<BackupItem, String> {
+    let _guard = BACKUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     paths.ensure_dirs()?;
     if source_paths.is_empty() {
         return Err("Не выбраны папки или файлы для резервной копии".to_string());
     }
 
+    let mut all = load_manifest_unlocked(paths)?;
+
     let id = Uuid::new_v4().to_string();
     let slug = sanitize_slug(app_name);
     let ts = Utc::now().format("%Y%m%d_%H%M%S");
-    let backup_dir = paths.backups_dir.join(format!("{}_{}", slug, ts));
+    let folder_name = format!("{}_{}", slug, ts);
+    let backup_dir = paths.backups_dir.join(&folder_name);
     fs::create_dir_all(&backup_dir)
         .map_err(|e| format!("Не удалось создать папку резервной копии: {}", e))?;
 
@@ -60,18 +101,29 @@ pub fn create_backup(
         let rel_folder = format!("{:02}_{}", idx + 1, base_name);
         let dst = backup_dir.join(&rel_folder);
 
-        let (size, count) = if src.is_dir() {
-            copy_dir_recursive(src, &dst)?
+        let res = if src.is_dir() {
+            copy_dir_strict(src, &dst)
         } else {
             fs::create_dir_all(&dst)
-                .map_err(|e| format!("Не удалось создать папку {}: {}", dst.display(), e))?;
-            let fname = src
-                .file_name()
-                .ok_or_else(|| "Некорректное имя файла".to_string())?;
-            let target_file = dst.join(fname);
-            let copied = fs::copy(src, &target_file)
-                .map_err(|e| format!("Не удалось скопировать {}: {}", src.display(), e))?;
-            (copied, 1)
+                .map_err(|e| format!("Не удалось создать папку {}: {}", dst.display(), e))
+                .and_then(|_| {
+                    let fname = src
+                        .file_name()
+                        .ok_or_else(|| "Некорректное имя файла".to_string())?;
+                    let target_file = dst.join(fname);
+                    fs::copy(src, &target_file)
+                        .map(|copied| (copied, 1usize))
+                        .map_err(|e| format!("Не удалось скопировать {}: {}", src.display(), e))
+                })
+        };
+
+        let (size, count) = match res {
+            Ok(v) => v,
+            Err(e) => {
+                // Remove partial backup folder so we never record a corrupt backup as OK.
+                let _ = fs::remove_dir_all(&backup_dir);
+                return Err(e);
+            }
         };
 
         total_bytes += size;
@@ -97,9 +149,8 @@ pub fn create_backup(
         total_bytes,
     };
 
-    let mut all = list(paths);
     all.push(item.clone());
-    save_manifest(paths, &all)?;
+    save_manifest_unlocked(paths, &all)?;
 
     let _ = journal::append(
         paths,

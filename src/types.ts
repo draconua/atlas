@@ -146,11 +146,26 @@ export interface ExecuteCleanupRequest {
   mode: "quarantine" | "delete";
 }
 
+export interface CleanupItemError {
+  path: string;
+  error: string;
+}
+
 export interface ExecuteCleanupResult {
   succeeded: number;
   failed: number;
   freedBytes: number;
+  sameVolumeQuarantinedBytes: number;
+  succeededPaths: string[];
+  failedItems: CleanupItemError[];
   errors: string[];
+}
+
+export interface UninstallOutcome {
+  status: "completed" | "cancelled" | "reboot_required" | "failed" | string;
+  exitCode: number | null;
+  message: string;
+  programStillInstalled: boolean;
 }
 
 export interface DriveInfo {

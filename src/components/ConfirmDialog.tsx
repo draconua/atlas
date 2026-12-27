@@ -91,7 +91,8 @@ export function ConfirmDialog({
               Будет обработано объектов: {items.length}
             </div>
             <div style={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
-              Освободится: {formatBytes(totalBytes)}
+              {mode === "quarantine" ? "Объём к переносу" : "Оценка освобождения"}:{" "}
+              {formatBytes(totalBytes)}
             </div>
           </div>
 
