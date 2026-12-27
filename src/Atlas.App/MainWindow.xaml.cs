@@ -1,0 +1,236 @@
+using Atlas.App.Views;
+using Atlas.Core.Native;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace Atlas.App;
+
+public partial class MainWindow : Window
+{
+    public AppServices Services { get; }
+
+    private OverviewView? _overviewView;
+    private ProgramsView? _programsView;
+    private SpaceMapView? _spaceMapView;
+    private CleanupView? _cleanupView;
+    private StartupView? _startupView;
+    private DriversView? _driversView;
+    private QuarantineView? _quarantineView;
+    private JournalView? _journalView;
+
+    private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+
+    public MainWindow(AppServices services)
+    {
+        Services = services;
+        InitializeComponent();
+
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            Win32Interop.ApplyDarkTitleBar(hwnd, 0x00191717, 0x00342D2D, 0x00F0EBEB);
+        };
+
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            ToastBar.Visibility = Visibility.Collapsed;
+        };
+
+        UpdatePrivilegeUi();
+        RefreshQuarantineBadge();
+        NavigateTo("Overview");
+    }
+
+    private void UpdatePrivilegeUi()
+    {
+        if (Win32Interop.IsElevated())
+        {
+            PrivilegeDot.Fill = (Brush)FindResource("SuccessBrush");
+            PrivilegeText.Text = "Режим администратора";
+            ElevateBtn.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            PrivilegeDot.Fill = (Brush)FindResource("SlateBrush");
+            PrivilegeText.Text = "Обычный режим";
+            ElevateBtn.Visibility = Visibility.Visible;
+        }
+    }
+
+    public void RefreshQuarantineBadge()
+    {
+        try
+        {
+            int count = Services.Quarantine.ListItems().Count;
+            if (count > 0)
+            {
+                QuarantineBadgeText.Text = count.ToString();
+                QuarantineBadge.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                QuarantineBadge.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch { }
+    }
+
+    public void ShowToast(string message)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            ToastText.Text = message;
+            ToastBar.Visibility = Visibility.Visible;
+            _toastTimer.Stop();
+            _toastTimer.Start();
+        });
+    }
+
+    private void ToastClose_Click(object sender, RoutedEventArgs e)
+    {
+        _toastTimer.Stop();
+        ToastBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        if (sender is RadioButton rb && rb.Tag is string tag)
+        {
+            NavigateTo(tag);
+        }
+    }
+
+    public void NavigateTo(string section)
+    {
+        switch (section)
+        {
+            case "Overview":
+                NavOverview.IsChecked = true;
+                _overviewView ??= new OverviewView(this);
+                _overviewView.RefreshSummary();
+                ViewHost.Content = _overviewView;
+                break;
+
+            case "Programs":
+                NavPrograms.IsChecked = true;
+                _programsView ??= new ProgramsView(this);
+                ViewHost.Content = _programsView;
+                break;
+
+            case "SpaceMap":
+                NavSpaceMap.IsChecked = true;
+                _spaceMapView ??= new SpaceMapView(this);
+                ViewHost.Content = _spaceMapView;
+                break;
+
+            case "Cleanup":
+                NavCleanup.IsChecked = true;
+                _cleanupView ??= new CleanupView(this);
+                ViewHost.Content = _cleanupView;
+                break;
+
+            case "Startup":
+                NavStartup.IsChecked = true;
+                _startupView ??= new StartupView(this);
+                ViewHost.Content = _startupView;
+                break;
+
+            case "Drivers":
+                NavDrivers.IsChecked = true;
+                _driversView ??= new DriversView(this);
+                ViewHost.Content = _driversView;
+                break;
+
+            case "Quarantine":
+                NavQuarantine.IsChecked = true;
+                _quarantineView ??= new QuarantineView(this);
+                _quarantineView.Refresh();
+                ViewHost.Content = _quarantineView;
+                break;
+
+            case "Journal":
+                NavJournal.IsChecked = true;
+                _journalView ??= new JournalView(this);
+                _journalView.Refresh();
+                ViewHost.Content = _journalView;
+                break;
+        }
+    }
+
+    public void OpenSpaceMapAt(string path)
+    {
+        NavigateTo("SpaceMap");
+        _spaceMapView?.StartScanForPath(path);
+    }
+
+    public void OpenCleanupCategory(Atlas.Core.Services.CleanupCategory category)
+    {
+        NavigateTo("Cleanup");
+        _cleanupView?.SelectAndScanCategory(category);
+    }
+
+    private void ElevateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (Win32Interop.TryRelaunchAsAdmin(Services.Lock, out var error))
+        {
+            Close();
+        }
+        else if (!string.IsNullOrEmpty(error))
+        {
+            ShowToast(error);
+        }
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+            DropOverlay.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+        e.Handled = true;
+    }
+
+    private void Window_DragLeave(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void Window_Drop(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+        {
+            var first = files[0];
+            if (File.Exists(first) || Directory.Exists(first))
+            {
+                NavigateTo("Programs");
+                _programsView?.HandleDroppedPath(first);
+            }
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _toastTimer.Stop();
+        _overviewView?.CancelRunning();
+        _programsView?.CancelRunning();
+        _spaceMapView?.CancelRunning();
+        _cleanupView?.CancelRunning();
+        _driversView?.CancelRunning();
+        Services.Dispose();
+        base.OnClosed(e);
+        Application.Current.Shutdown();
+    }
+}

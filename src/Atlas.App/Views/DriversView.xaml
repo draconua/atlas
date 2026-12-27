@@ -1,0 +1,127 @@
+<UserControl x:Class="Atlas.App.Views.DriversView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="22,18" MinHeight="0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="Драйверы и устройства" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock Text="Проверка проблемных устройств, официальные обновления из Центра обновления Windows и установка .inf"
+                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Content="Установить .inf" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="InstallInf_Click"/>
+                <Button Content="Копия драйверов" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="ExportDrivers_Click"/>
+                <Button x:Name="PrimaryActionBtn" Content="Проверить устройства" Style="{StaticResource PrimaryButton}" Click="PrimaryAction_Click"/>
+            </StackPanel>
+        </Grid>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+            <RadioButton x:Name="TabProblems" Content="Только с ошибками" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" IsChecked="True" Checked="Tab_Changed" Tag="Problems"/>
+            <RadioButton x:Name="TabAll" Content="Все устройства" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" Checked="Tab_Changed" Tag="All"/>
+            <RadioButton x:Name="TabUpdates" Content="Обновления драйверов" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" Checked="Tab_Changed" Tag="Updates"/>
+        </StackPanel>
+
+        <Border x:Name="StatusBanner" Grid.Row="2" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,0,0,8" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="StatusText" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+                <ProgressBar x:Name="StatusProgress" IsIndeterminate="True" Margin="0,6,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="3" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" MinHeight="0">
+            <Grid MinHeight="0">
+                <TextBlock x:Name="EmptyText"
+                           Text="Нажмите «Проверить устройства», чтобы проверить оборудование на ошибки и отсутствующие драйверы."
+                           Foreground="{StaticResource TextMutedBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           TextWrapping="Wrap"
+                           Margin="24"/>
+
+                <ListBox x:Name="DevicesList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Visibility="Collapsed"
+                         ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="110"/>
+                                </Grid.ColumnDefinitions>
+                                <Ellipse Grid.Column="0" Width="7" Height="7" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{StaticResource SuccessBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasProblem}" Value="True">
+                                                    <Setter Property="Fill" Value="{StaticResource DangerBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding ErrorDescription}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                                <TextBlock Grid.Column="2" Text="{Binding Manufacturer}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="8,0"/>
+                                <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding DriverVersion}" FontSize="11.5" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular"/>
+                                    <TextBlock Text="{Binding DriverDate}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Right"/>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <ListBox x:Name="UpdatesList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Visibility="Collapsed"
+                         ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0" Click="UpdateCheck_Click"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Title}" FontWeight="Medium" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding DriverManufacturer}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                                <TextBlock Grid.Column="2" Text="{Binding SizeFormatted}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="4" Margin="0,10,0,0">
+            <TextBlock x:Name="FooterHint" Text="Для установки драйверов и сохранения копий потребуются права администратора" FontSize="12" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="RescanBtn" Content="Перепроверить оборудование" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="Rescan_Click"/>
+                <Button x:Name="InstallUpdatesBtn" Content="Установить выбранные обновления" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" IsEnabled="False" Click="InstallUpdates_Click"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

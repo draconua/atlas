@@ -1,0 +1,110 @@
+<UserControl x:Class="Atlas.App.Views.SpaceMapView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="clr-namespace:Atlas.App.Controls">
+    <Grid Margin="22,18" MinHeight="0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="Карта пространства" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock Text="Блоки рисуются прямо во время сканирования. Двойной щелчок — войти в папку, правый — меню действий."
+                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <ComboBox x:Name="DriveCombo" Width="170" Margin="0,0,8,0" DisplayMemberPath="Display"/>
+                <Button Content="Выбрать папку" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="PickFolder_Click"/>
+                <Button x:Name="StopBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="Stop_Click"/>
+                <Button x:Name="ScanBtn" Content="Сканировать" Style="{StaticResource PrimaryButton}" Click="Scan_Click"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Breadcrumbs & Filter -->
+        <Grid Grid.Row="1" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="220"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,8,0">
+                <Button x:Name="BackBtn" Content="← Назад" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,0,6,0" IsEnabled="False" Click="Back_Click"/>
+                <Button x:Name="UpBtn" Content="↑ Вверх" Style="{StaticResource SecondaryButton}" Padding="10,5" IsEnabled="False" Click="Up_Click"/>
+            </StackPanel>
+
+            <Border Grid.Column="1" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8,4" Margin="0,0,8,0">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="BreadcrumbPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                </ScrollViewer>
+            </Border>
+
+            <TextBox x:Name="FilterBox" Grid.Column="2" ToolTip="Фильтр по названию файла или папки" TextChanged="FilterBox_TextChanged"/>
+        </Grid>
+
+        <!-- Live Progress Strip -->
+        <Border x:Name="ScanStatusBar" Grid.Row="2" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,8" Visibility="Collapsed">
+            <StackPanel>
+                <Grid>
+                    <TextBlock x:Name="ScanStatsText" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock x:Name="ScanCurrentPathText" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Right" MaxWidth="520" TextTrimming="CharacterEllipsis"/>
+                </Grid>
+                <ProgressBar x:Name="ScanProgressBar" IsIndeterminate="True" Margin="0,6,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Embedded Treemap Canvas -->
+        <Border Grid.Row="3"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                ClipToBounds="True"
+                MinHeight="200">
+            <ctrl:TreemapControl x:Name="MapControl"/>
+        </Border>
+
+        <!-- Bottom Action Bar & Legend -->
+        <Border Grid.Row="4"
+                Margin="0,10,0,0"
+                Background="{StaticResource BgSurfaceBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12,9">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock x:Name="SelectedNameText" Text="Ничего не выбрано" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="SelectedMetaText" Text="Папки • Видео • Архивы • Программы • Изображения • Аудио • Документы" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                    <!-- Compact color legend -->
+                    <WrapPanel Margin="0,5,0,0">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,0"><Rectangle Width="9" Height="9" Fill="#2A2A30" Stroke="#555562" Margin="0,0,4,0"/><TextBlock Text="Папки" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,0"><Rectangle Width="9" Height="9" Fill="#52455E" Margin="0,0,4,0"/><TextBlock Text="Видео" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,0"><Rectangle Width="9" Height="9" Fill="#6E5338" Margin="0,0,4,0"/><TextBlock Text="Архивы" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,0"><Rectangle Width="9" Height="9" Fill="#3E4E5E" Margin="0,0,4,0"/><TextBlock Text="Программы" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,0"><Rectangle Width="9" Height="9" Fill="#3F5A4B" Margin="0,0,4,0"/><TextBlock Text="Фото" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,0"><Rectangle Width="9" Height="9" Fill="#684B45" Margin="0,0,4,0"/><TextBlock Text="Аудио" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/></StackPanel>
+                        <StackPanel Orientation="Horizontal"><Rectangle Width="9" Height="9" Fill="#525446" Margin="0,0,4,0"/><TextBlock Text="Документы" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/></StackPanel>
+                    </WrapPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <Button x:Name="OpenInsideBtn" Content="Войти" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" IsEnabled="False" Click="OpenInside_Click"/>
+                    <Button x:Name="ExplorerBtn" Content="В Проводнике" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" IsEnabled="False" Click="Explorer_Click"/>
+                    <Button x:Name="QuarantineBtn" Content="В карантин" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" IsEnabled="False" Click="Quarantine_Click"/>
+                    <Button x:Name="DeleteBtn" Content="Удалить" Style="{StaticResource DangerButton}" IsEnabled="False" Click="Delete_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

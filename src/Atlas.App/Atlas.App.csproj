@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Atlas</AssemblyName>
+    <ApplicationIcon>Assets\atlas.ico</ApplicationIcon>
+    <Version>2.0.0</Version>
+    <Product>Atlas</Product>
+    <Description>Локальная портативная утилита для Windows</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Atlas.Core\Atlas.Core.csproj" />
+    <Resource Include="Assets\atlas.ico" />
+  </ItemGroup>
+</Project>

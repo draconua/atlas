@@ -1,0 +1,155 @@
+<UserControl x:Class="Atlas.App.Views.CleanupView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="22,18" MinHeight="0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="Очистка и поиск" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock Text="Atlas всегда объясняет, что и почему предлагает убрать. Галочки не ставятся автоматически."
+                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="EmptyBinBtn" Content="Очистить корзину" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="EmptyBin_Click"/>
+                <Button x:Name="CancelBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="Cancel_Click"/>
+                <Button x:Name="ScanBtn" Content="Сканировать раздел" Style="{StaticResource PrimaryButton}" Click="Scan_Click"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Category Sub-Tabs -->
+        <Border Grid.Row="1" Margin="0,0,0,10">
+            <WrapPanel>
+                <RadioButton x:Name="TabTemp" Content="Временные файлы" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" IsChecked="True" Checked="Tab_Changed" Tag="TempFiles"/>
+                <RadioButton x:Name="TabCache" Content="Кэши программ" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="AppCaches"/>
+                <RadioButton x:Name="TabInstallers" Content="Старые установщики" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="OldInstallers"/>
+                <RadioButton x:Name="TabDuplicates" Content="Дубликаты" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="Duplicates"/>
+                <RadioButton x:Name="TabLarge" Content="Крупные файлы" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="LargeFiles"/>
+                <RadioButton x:Name="TabShortcuts" Content="Битые ярлыки" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="BrokenShortcuts"/>
+            </WrapPanel>
+        </Border>
+
+        <!-- Context Options & Progress -->
+        <StackPanel Grid.Row="2" Margin="0,0,0,8">
+            <Grid x:Name="OptionsBar" Margin="0,0,0,6">
+                <StackPanel x:Name="FolderPickerPanel" Orientation="Horizontal" Visibility="Collapsed">
+                    <TextBlock Text="Папка поиска:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" FontSize="12"/>
+                    <TextBox x:Name="SearchFolderBox" Width="320" Margin="0,0,8,0" IsReadOnly="True"/>
+                    <Button Content="Выбрать..." Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,0,14,0" Click="PickSearchFolder_Click"/>
+                </StackPanel>
+
+                <StackPanel x:Name="LargeSizePanel" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
+                    <TextBlock Text="От размера:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" FontSize="12"/>
+                    <ComboBox x:Name="MinSizeCombo" Width="120" SelectedIndex="1">
+                        <ComboBoxItem Content="100 МБ" Tag="104857600"/>
+                        <ComboBoxItem Content="250 МБ" Tag="262144000"/>
+                        <ComboBoxItem Content="500 МБ" Tag="524288000"/>
+                        <ComboBoxItem Content="1 ГБ" Tag="1073741824"/>
+                    </ComboBox>
+                </StackPanel>
+
+                <StackPanel x:Name="SelectHelpersPanel" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Выбрать всё в разделе" Style="{StaticResource GhostButton}" FontSize="12" Click="SelectAllInTab_Click"/>
+                    <Button Content="Снять выбор в разделе" Style="{StaticResource GhostButton}" FontSize="12" Click="ClearInTab_Click"/>
+                </StackPanel>
+            </Grid>
+
+            <Border x:Name="ProgressPanel" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="10,7" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock x:Name="ProgressText" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <ProgressBar IsIndeterminate="True" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- Scrollable Results List -->
+        <Border Grid.Row="3" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" MinHeight="0">
+            <Grid MinHeight="0">
+                <TextBlock x:Name="EmptyText"
+                           Text="Нажмите «Сканировать раздел», чтобы найти файлы для безопасной очистки."
+                           Foreground="{StaticResource TextMutedBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           TextWrapping="Wrap"
+                           Margin="24"/>
+
+                <ListBox x:Name="ResultsList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Visibility="Collapsed"
+                         ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0" Click="ItemCheck_Click"/>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding GroupLabel}" FontSize="11" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,1">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <Trigger Property="Text" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding DisplayName}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Reason}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Path}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+
+                                <TextBlock Grid.Column="2" Text="{Binding DateFormatted}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="12,0,12,0"/>
+
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding SizeFormatted}" FontSize="12.5" FontWeight="Medium" MinWidth="78" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Typography.NumeralAlignment="Tabular"/>
+                                    <Button Content="Папка" Style="{StaticResource GhostButton}" Padding="7,3" FontSize="11.5" Click="RevealItem_Click" Tag="{Binding Path}"/>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </Border>
+
+        <!-- Unified Queue Footer -->
+        <Border Grid.Row="4"
+                Margin="0,10,0,0"
+                Background="{StaticResource BgSurfaceBrush}"
+                BorderBrush="{StaticResource BorderStrongBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="14,10">
+            <Grid>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="QueueSummaryText" Text="В очереди на очистку: 0 объектов (0 Б)" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock x:Name="QueueHintText" Text="Рекомендуется отправлять сомнительные файлы в карантин — оттуда их можно восстановить" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}"/>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="QuarantineQueueBtn" Content="В карантин" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" IsEnabled="False" Click="QuarantineQueue_Click"/>
+                    <Button x:Name="DeleteQueueBtn" Content="Удалить навсегда" Style="{StaticResource DangerButton}" IsEnabled="False" Click="DeleteQueue_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

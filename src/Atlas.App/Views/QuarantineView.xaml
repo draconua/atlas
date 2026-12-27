@@ -1,0 +1,96 @@
+<UserControl x:Class="Atlas.App.Views.QuarantineView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="22,18" MinHeight="0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="Карантин и копии настроек" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock Text="Все файлы хранятся локально в папке data рядом с Atlas — их можно вернуть в любой момент"
+                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Content="Открыть папку data" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="OpenData_Click"/>
+                <Button x:Name="PurgeAllBtn" Content="Очистить карантин" Style="{StaticResource DangerButton}" Click="PurgeAll_Click"/>
+            </StackPanel>
+        </Grid>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+            <RadioButton x:Name="TabQuarantine" Content="Карантин" Style="{StaticResource SubTabButton}" GroupName="QTabs" IsChecked="True" Checked="Tab_Changed" Tag="Quarantine"/>
+            <RadioButton x:Name="TabBackups" Content="Копии настроек" Style="{StaticResource SubTabButton}" GroupName="QTabs" Checked="Tab_Changed" Tag="Backups"/>
+        </StackPanel>
+
+        <Border Grid.Row="2" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" MinHeight="0">
+            <Grid MinHeight="0">
+                <TextBlock x:Name="EmptyText"
+                           Text="Карантин пуст."
+                           Foreground="{StaticResource TextMutedBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"/>
+
+                <ListBox x:Name="QuarantineList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Visibility="Collapsed"
+                         ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding DisplayName}" FontWeight="Medium"/>
+                                    <TextBlock Text="{Binding Reason}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding OriginalPath}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <TextBlock Text="{Binding SizeFormatted}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" Typography.NumeralAlignment="Tabular"/>
+                                    <Button Content="Восстановить" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,0,6,0" Click="RestoreQuarantine_Click" Tag="{Binding Id}"/>
+                                    <Button Content="Удалить" Style="{StaticResource DangerButton}" Padding="10,5" Click="DeleteQuarantine_Click" Tag="{Binding Id}"/>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <ListBox x:Name="BackupsList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Visibility="Collapsed"
+                         ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding ProgramName}" FontWeight="Medium"/>
+                                    <TextBlock Text="{Binding CreatedText}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <TextBlock Text="{Binding SizeFormatted}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <Button Content="Восстановить" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,0,6,0" Click="RestoreBackup_Click" Tag="{Binding Id}"/>
+                                    <Button Content="Открыть" Style="{StaticResource GhostButton}" Padding="8,5" Margin="0,0,6,0" Click="OpenBackupFolder_Click" Tag="{Binding FolderPath}"/>
+                                    <Button Content="Удалить" Style="{StaticResource DangerButton}" Padding="10,5" Click="DeleteBackup_Click" Tag="{Binding Id}"/>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>
