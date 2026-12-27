@@ -10,8 +10,8 @@
 
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <StackPanel>
-                <TextBlock Text="Карантин и копии настроек" FontSize="22" FontWeight="SemiBold"/>
-                <TextBlock Text="Все файлы хранятся локально в папке data рядом с Atlas — их можно вернуть в любой момент"
+                <TextBlock Text="Карантин и копии" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock Text="Локальное хранилище в папке data рядом с Atlas"
                            FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">

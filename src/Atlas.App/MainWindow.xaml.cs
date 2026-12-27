@@ -177,6 +177,26 @@ public partial class MainWindow : Window
 
     private void ElevateBtn_Click(object sender, RoutedEventArgs e)
     {
+        RelaunchAsAdminNow();
+    }
+
+    public bool PromptAndRelaunchAsAdmin(string reason)
+    {
+        if (Win32Interop.IsElevated()) return true;
+        if (!ConfirmDialog.Ask(
+                this,
+                "Нужны права администратора",
+                $"{reason}\n\nПерезапустить Atlas от имени администратора?",
+                "Перезапустить"))
+        {
+            return false;
+        }
+        RelaunchAsAdminNow();
+        return false;
+    }
+
+    private void RelaunchAsAdminNow()
+    {
         if (Win32Interop.TryRelaunchAsAdmin(Services.Lock, out var error))
         {
             Close();

@@ -16,8 +16,14 @@ public sealed record DeviceDriverInfo(
     string DriverDate,
     int ErrorCode,
     string ErrorDescription,
-    bool HasProblem
-);
+    bool HasProblem,
+    IReadOnlyList<string> HardwareIds,
+    IReadOnlyList<string> CompatibleIds
+)
+{
+    public string PrimaryHardwareId => HardwareIds.Count > 0 ? HardwareIds[0] : DeviceId;
+    public string ActionLabel => ErrorCode == 22 ? "Включить" : "Установить драйвер";
+}
 
 public sealed class DriverUpdateItem
 {
@@ -76,8 +82,8 @@ public sealed class DriversService
             try
             {
                 string query = onlyProblems
-                    ? "SELECT DeviceID, Name, Caption, PNPClass, Manufacturer, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0"
-                    : "SELECT DeviceID, Name, Caption, PNPClass, Manufacturer, ConfigManagerErrorCode FROM Win32_PnPEntity";
+                    ? "SELECT DeviceID, Name, Caption, PNPClass, Manufacturer, ConfigManagerErrorCode, HardwareID, CompatibleID FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0"
+                    : "SELECT DeviceID, Name, Caption, PNPClass, Manufacturer, ConfigManagerErrorCode, HardwareID, CompatibleID FROM Win32_PnPEntity";
 
                 using var entitySearcher = new ManagementObjectSearcher(query);
                 foreach (ManagementObject obj in entitySearcher.Get())
@@ -96,6 +102,8 @@ public sealed class DriversService
                         var name = obj["Name"]?.ToString() ?? obj["Caption"]?.ToString() ?? devId;
                         var pnpClass = obj["PNPClass"]?.ToString() ?? "Другие устройства";
                         var manuf = obj["Manufacturer"]?.ToString() ?? "";
+                        var hwIds = (obj["HardwareID"] as string[])?.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray() ?? [];
+                        var compatIds = (obj["CompatibleID"] as string[])?.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray() ?? [];
 
                         string ver = "";
                         string date = "";
@@ -115,7 +123,9 @@ public sealed class DriversService
                             DriverDate: date,
                             ErrorCode: code,
                             ErrorDescription: DescribeErrorCode(code),
-                            HasProblem: hasProblem
+                            HasProblem: hasProblem,
+                            HardwareIds: hwIds,
+                            CompatibleIds: compatIds
                         ));
                     }
                 }
@@ -304,6 +314,179 @@ public sealed class DriversService
                 ReleaseCom(downloader);
                 ReleaseCom(toInstall);
                 ReleaseCom(searchResult);
+                ReleaseCom(searcher);
+                ReleaseCom(session);
+            }
+        }, ct);
+    }
+
+    public Task<OperationResult> EnableDeviceAsync(string deviceId, CancellationToken ct = default)
+    {
+        if (!Win32Interop.IsElevated())
+            return Task.FromResult(new OperationResult(false, "Для включения устройства нужны права администратора."));
+
+        if (string.IsNullOrWhiteSpace(deviceId))
+            return Task.FromResult(new OperationResult(false, "Не указан идентификатор устройства."));
+
+        return RunHiddenPnpUtilAsync(["/enable-device", deviceId], "Включение устройства", deviceId, ct);
+    }
+
+    public async Task<OperationResult> TryInstallDriverForDeviceAsync(
+        DeviceDriverInfo device,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!Win32Interop.IsElevated())
+            return new OperationResult(false, "Для установки драйвера нужны права администратора.");
+
+        if (device.ErrorCode == 22)
+        {
+            progress?.Report($"Включение «{device.Name}»...");
+            return await EnableDeviceAsync(device.DeviceId, ct);
+        }
+
+        progress?.Report($"Поиск драйвера в Центре обновления Windows для «{device.Name}»...");
+        var (matchedIds, searchErr) = await FindMatchingDriverUpdateIdsAsync([device], ct);
+
+        if (!string.IsNullOrEmpty(searchErr))
+            return new OperationResult(false, searchErr);
+
+        if (matchedIds.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var instRes = await InstallDriverUpdatesAsync(matchedIds, progress, ct);
+            if (instRes.Success)
+                await RescanHardwareAsync(ct);
+            return instRes;
+        }
+
+        // Trigger PnP rescan in case Windows already has a compatible driver cached locally
+        progress?.Report("Перепроверка локального хранилища драйверов Windows...");
+        await RescanHardwareAsync(ct);
+
+        return new OperationResult(
+            false,
+            $"Windows Update не нашёл точный драйвер для «{device.Name}». Используйте «Установить .inf» или скопируйте код оборудования.");
+    }
+
+    public async Task<OperationResult> TryFixAllProblemDevicesAsync(
+        IReadOnlyList<DeviceDriverInfo> problems,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!Win32Interop.IsElevated())
+            return new OperationResult(false, "Для установки драйверов нужны права администратора.");
+
+        // Never auto-enable intentionally disabled (ErrorCode == 22) devices in bulk
+        var needDriver = problems.Where(d => d.ErrorCode != 22).ToList();
+        int disabledSkipped = problems.Count - needDriver.Count;
+
+        if (needDriver.Count == 0)
+            return new OperationResult(true, disabledSkipped > 0
+                ? $"Отключённых устройств: {disabledSkipped}. Включайте их вручную кнопкой «Включить»."
+                : "Проблемных устройств, требующих драйвера, нет.");
+
+        progress?.Report("Поиск подходящих драйверов в Центре обновления Windows...");
+        var (matchedIds, err) = await FindMatchingDriverUpdateIdsAsync(needDriver, ct);
+        if (!string.IsNullOrEmpty(err))
+            return new OperationResult(false, err);
+
+        string driverMsg;
+        bool driverOk = false;
+        if (matchedIds.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var inst = await InstallDriverUpdatesAsync(matchedIds, progress, ct);
+            driverOk = inst.Success;
+            driverMsg = inst.Message;
+        }
+        else
+        {
+            driverMsg = "Точных драйверов в Windows Update не найдено — при необходимости установите через .inf.";
+        }
+
+        progress?.Report("Перепроверка оборудования...");
+        await RescanHardwareAsync(ct);
+
+        if (disabledSkipped > 0)
+            driverMsg += $" Отключённые устройства ({disabledSkipped}) не затрагивались.";
+        return new OperationResult(driverOk, driverMsg);
+    }
+
+    private Task<(List<string> Ids, string? Error)> FindMatchingDriverUpdateIdsAsync(
+        IReadOnlyList<DeviceDriverInfo> devices,
+        CancellationToken ct)
+    {
+        return Task.Run(() =>
+        {
+            var matched = new List<string>();
+            var deviceIdsExact = new HashSet<string>(
+                devices.SelectMany(d => d.HardwareIds.Concat(d.CompatibleIds))
+                       .Where(s => !string.IsNullOrWhiteSpace(s))
+                       .Select(s => s.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+
+            dynamic? session = null;
+            dynamic? searcher = null;
+            dynamic? result = null;
+            dynamic? updates = null;
+            try
+            {
+                var sessionType = Type.GetTypeFromProgID("Microsoft.Update.Session");
+                if (sessionType is null)
+                    return (new List<string>(), "Служба обновления Windows недоступна.");
+
+                session = Activator.CreateInstance(sessionType)!;
+                searcher = session.CreateUpdateSearcher();
+                searcher.Online = true;
+                ct.ThrowIfCancellationRequested();
+
+                result = searcher.Search("IsInstalled=0 and Type='Driver' and IsHidden=0");
+                updates = result.Updates;
+                int count = updates.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    dynamic u = updates.Item(i);
+                    dynamic? identity = null;
+                    try
+                    {
+                        string hwId = "";
+                        try { hwId = (u.DriverHardwareID as string ?? "").Trim(); } catch { }
+                        if (string.IsNullOrWhiteSpace(hwId)) continue;
+
+                        if (deviceIdsExact.Contains(hwId))
+                        {
+                            identity = u.Identity;
+                            string uid = identity.UpdateID;
+                            if (!string.IsNullOrWhiteSpace(uid) && !matched.Contains(uid, StringComparer.OrdinalIgnoreCase))
+                                matched.Add(uid);
+                        }
+                    }
+                    finally
+                    {
+                        ReleaseCom(identity);
+                        ReleaseCom(u);
+                    }
+                }
+                return (matched, (string?)null);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (COMException ex)
+            {
+                return (new List<string>(), $"Не удалось обратиться к Центру обновления Windows (код 0x{ex.HResult:X8}).");
+            }
+            catch (Exception ex)
+            {
+                return (new List<string>(), $"Ошибка поиска драйверов: {ex.Message}");
+            }
+            finally
+            {
+                ReleaseCom(updates);
+                ReleaseCom(result);
                 ReleaseCom(searcher);
                 ReleaseCom(session);
             }

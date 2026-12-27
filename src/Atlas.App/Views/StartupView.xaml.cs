@@ -76,6 +76,12 @@ public partial class StartupView : UserControl
     {
         if (sender is CheckBox cb && cb.Tag is StartupRowVm vm)
         {
+            if (vm.Item.RequiresAdmin && !Win32Interop.IsElevated())
+            {
+                _main.PromptAndRelaunchAsAdmin($"Запись «{vm.Name}» относится к системной автозагрузке.");
+                StartupList.Items.Refresh();
+                return;
+            }
             bool targetState = !vm.IsEnabled;
             var res = _main.Services.Startup.SetEnabled(vm.Item, targetState);
             _main.ShowToast(res.Message);

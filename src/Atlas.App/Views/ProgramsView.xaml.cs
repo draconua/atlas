@@ -5,6 +5,7 @@ using Atlas.Core.Storage;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Atlas.App.Views;
@@ -12,16 +13,21 @@ namespace Atlas.App.Views;
 public sealed class ProgramRowVm
 {
     public InstalledProgram Program { get; }
+    public bool IsRecentlyUninstalled { get; }
     public ImageSource? Icon { get; set; }
     public string Name => Program.Name;
-    public string Subtitle => string.IsNullOrWhiteSpace(Program.Publisher) ? Program.Version : $"{Program.Publisher}  {Program.Version}".Trim();
+    public string Subtitle => IsRecentlyUninstalled
+        ? (string.IsNullOrWhiteSpace(Program.InstallDate) ? "Удалена — проверьте остатки" : $"Удалена {Program.InstallDate}")
+        : (string.IsNullOrWhiteSpace(Program.Publisher) ? Program.Version : $"{Program.Publisher}  {Program.Version}".Trim());
     public string SizeText => Program.EstimatedSizeBytes > 0 ? PortablePaths.FormatBytes(Program.EstimatedSizeBytes) : "";
-    public Visibility StoreBadgeVisibility => Program.Source == ProgramSource.Store ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility GhostBadgeVisibility => Program.IsGhost ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility StoreBadgeVisibility => !IsRecentlyUninstalled && Program.Source == ProgramSource.Store ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility GhostBadgeVisibility => !IsRecentlyUninstalled && Program.IsGhost ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility UninstalledBadgeVisibility => IsRecentlyUninstalled ? Visibility.Visible : Visibility.Collapsed;
 
-    public ProgramRowVm(InstalledProgram program)
+    public ProgramRowVm(InstalledProgram program, bool isRecentlyUninstalled = false)
     {
         Program = program;
+        IsRecentlyUninstalled = isRecentlyUninstalled;
     }
 }
 
@@ -30,10 +36,12 @@ public partial class ProgramsView : UserControl
     private readonly MainWindow _main;
     private List<ProgramRowVm> _allPrograms = [];
     private InstalledProgram? _selected;
+    private bool _selectedIsUninstalled;
     private List<LeftoverItem> _leftovers = [];
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _leftoverCts;
     private int _selectionGeneration;
+    private bool _suppressSelectionClear;
 
     public ProgramsView(MainWindow main)
     {
@@ -44,6 +52,7 @@ public partial class ProgramsView : UserControl
 
     private async void ProgramsView_Loaded(object sender, RoutedEventArgs e)
     {
+        UpdateUninstalledTabLabel();
         if (_allPrograms.Count == 0)
             await LoadProgramsAsync();
     }
@@ -56,14 +65,13 @@ public partial class ProgramsView : UserControl
 
         LoadingOverlay.Visibility = Visibility.Visible;
         RefreshBtn.IsEnabled = false;
-        SubtitleText.Text = "Сканирование установленных программ...";
+        SubtitleText.Text = "Сканирование...";
 
         try
         {
             var programs = await _main.Services.Programs.LoadProgramsAsync(ct);
             var rows = programs.Select(p => new ProgramRowVm(p)).ToList();
 
-            // Load real icons asynchronously on background thread (frozen BitmapSource)
             _ = Task.Run(() =>
             {
                 foreach (var r in rows)
@@ -75,7 +83,15 @@ public partial class ProgramsView : UserControl
             }, ct);
 
             _allPrograms = rows;
-            ApplyFilter();
+            _suppressSelectionClear = true;
+            try
+            {
+                ApplyFilter();
+            }
+            finally
+            {
+                _suppressSelectionClear = false;
+            }
         }
         catch (OperationCanceledException) { }
         finally
@@ -85,44 +101,101 @@ public partial class ProgramsView : UserControl
         }
     }
 
+    private void UpdateUninstalledTabLabel()
+    {
+        int count = _main.Services.RecentlyUninstalled.List().Count;
+        FilterUninstalled.Content = count > 0 ? $"Остатки ({count})" : "Остатки";
+    }
+
+    private List<ProgramRowVm> BuildUninstalledRows()
+    {
+        return _main.Services.RecentlyUninstalled.List()
+            .Select(r => new ProgramRowVm(new InstalledProgram(
+                Id: r.Id,
+                Name: r.Name,
+                Publisher: r.Publisher,
+                Version: "",
+                InstallDate: r.UninstalledAt.ToString("dd.MM HH:mm"),
+                EstimatedSizeBytes: 0,
+                InstallLocation: r.InstallLocation,
+                UninstallCommand: "",
+                QuietUninstallCommand: "",
+                DisplayIconPath: "",
+                DisplayIconIndex: 0,
+                RegistryKeyPath: "",
+                IsMachineHive: false,
+                Architecture: "",
+                Source: ProgramSource.Dropped,
+                IsGhost: false,
+                IsPortableOrUnlisted: true
+            ), isRecentlyUninstalled: true))
+            .ToList();
+    }
+
     private void ApplyFilter()
     {
-        if (_allPrograms.Count == 0)
-        {
-            ProgramList.ItemsSource = null;
-            return;
-        }
+        bool isUninstalledTab = FilterUninstalled.IsChecked == true;
+        ManualLeftoverBar.Visibility = isUninstalledTab ? Visibility.Visible : Visibility.Collapsed;
+        SortCombo.IsEnabled = !isUninstalledTab;
+        UpdateUninstalledTabLabel();
 
         var query = (SearchBox.Text ?? "").Trim();
-        IEnumerable<ProgramRowVm> filtered = _allPrograms;
+        List<ProgramRowVm> list;
 
-        if (FilterWin32.IsChecked == true)
-            filtered = filtered.Where(p => p.Program.Source == ProgramSource.Win32);
-        else if (FilterStore.IsChecked == true)
-            filtered = filtered.Where(p => p.Program.Source == ProgramSource.Store);
-        else if (FilterGhost.IsChecked == true)
-            filtered = filtered.Where(p => p.Program.IsGhost);
-
-        if (!string.IsNullOrEmpty(query))
+        if (isUninstalledTab)
         {
-            filtered = filtered.Where(p =>
-                p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                p.Program.Publisher.Contains(query, StringComparison.OrdinalIgnoreCase));
+            IEnumerable<ProgramRowVm> u = BuildUninstalledRows();
+            if (!string.IsNullOrEmpty(query))
+                u = u.Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
+            list = u.ToList();
+
+            ListEmptyText.Text = "Введите название уже удалённой программы выше, чтобы найти её остатки.";
+            ListEmptyText.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else
+        {
+            if (_allPrograms.Count == 0)
+            {
+                ProgramList.ItemsSource = null;
+                ListEmptyText.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            IEnumerable<ProgramRowVm> filtered = _allPrograms;
+            if (FilterWin32.IsChecked == true)
+                filtered = filtered.Where(p => p.Program.Source == ProgramSource.Win32);
+            else if (FilterStore.IsChecked == true)
+                filtered = filtered.Where(p => p.Program.Source == ProgramSource.Store);
+            else if (FilterGhost.IsChecked == true)
+                filtered = filtered.Where(p => p.Program.IsGhost);
+
+            if (!string.IsNullOrEmpty(query))
+            {
+                filtered = filtered.Where(p =>
+                    p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    p.Program.Publisher.Contains(query, StringComparison.OrdinalIgnoreCase));
+            }
+
+            filtered = SortCombo.SelectedIndex switch
+            {
+                1 => filtered.OrderByDescending(p => p.Program.EstimatedSizeBytes).ThenBy(p => p.Name),
+                2 => filtered.OrderBy(p => p.Program.Publisher).ThenBy(p => p.Name),
+                _ => filtered.OrderByDescending(p => p.Program.IsGhost).ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            };
+
+            list = filtered.ToList();
+            ListEmptyText.Text = "Ничего не найдено.";
+            ListEmptyText.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        filtered = SortCombo.SelectedIndex switch
-        {
-            1 => filtered.OrderByDescending(p => p.Program.EstimatedSizeBytes).ThenBy(p => p.Name),
-            2 => filtered.OrderBy(p => p.Program.Publisher).ThenBy(p => p.Name),
-            _ => filtered.OrderByDescending(p => p.Program.IsGhost).ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
-        };
-
-        var list = filtered.ToList();
         ProgramList.ItemsSource = list;
 
         int ghosts = _allPrograms.Count(p => p.Program.IsGhost);
         int store = _allPrograms.Count(p => p.Program.Source == ProgramSource.Store);
-        SubtitleText.Text = $"Найдено программ: {_allPrograms.Count} (Store: {store}, битых записей: {ghosts}). Можно перетащить ярлык прямо в окно.";
+        int uninst = _main.Services.RecentlyUninstalled.List().Count;
+        var summary = $"{_allPrograms.Count} программ · Store: {store} · Битые: {ghosts}";
+        if (uninst > 0) summary += $" · Остатки: {uninst}";
+        SubtitleText.Text = summary;
     }
 
     private void Filter_Changed(object sender, RoutedEventArgs e)
@@ -135,9 +208,14 @@ public partial class ProgramsView : UserControl
 
     private void ProgramList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_suppressSelectionClear && ProgramList.SelectedItem is null)
+            return;
+
         if (ProgramList.SelectedItem is ProgramRowVm vm)
         {
-            ShowProgramCard(vm.Program);
+            ShowProgramCard(vm.Program, vm.IsRecentlyUninstalled);
+            if (vm.IsRecentlyUninstalled)
+                _ = ScanLeftoversInternalAsync(vm.Program);
         }
     }
 
@@ -152,44 +230,59 @@ public partial class ProgramsView : UserControl
             _main.ShowToast("Не удалось определить программу по перетащенному файлу.");
             return;
         }
-        ShowProgramCard(resolved);
+        ShowProgramCard(resolved, isRecentlyUninstalled: false);
         _main.ShowToast($"Открыта карточка: {resolved.Name}");
     }
 
-    private void ShowProgramCard(InstalledProgram p)
+    private void ShowProgramCard(InstalledProgram p, bool isRecentlyUninstalled)
     {
         _selectionGeneration++;
         try { _leftoverCts?.Cancel(); } catch { }
 
         _selected = p;
+        _selectedIsUninstalled = isRecentlyUninstalled;
         _leftovers = [];
         LeftoversList.ItemsSource = null;
         LeftoversList.Visibility = Visibility.Collapsed;
         LeftoversEmpty.Visibility = Visibility.Visible;
-        LeftoversEmpty.Text = "Нажмите «Найти остатки», чтобы Atlas проверил папки данных, кэш, ярлыки и реестр. Галочки не ставятся автоматически.";
+        LeftoversEmpty.Text = "Нажмите «Найти остатки».";
         LeftoversProgress.Visibility = Visibility.Collapsed;
-        LeftoversHeader.Text = "Остатки программы";
+        LeftoversHeader.Text = "Остатки";
+        SelectAllLeftoversBtn.Visibility = Visibility.Collapsed;
+        ClearLeftoversBtn.Visibility = Visibility.Collapsed;
         UpdateLeftoverButtons();
 
         EmptyCardHint.Visibility = Visibility.Collapsed;
         CardPanel.Visibility = Visibility.Visible;
+        UninstalledBanner.Visibility = isRecentlyUninstalled ? Visibility.Visible : Visibility.Collapsed;
+        DismissUninstalledBtn.Visibility = isRecentlyUninstalled ? Visibility.Visible : Visibility.Collapsed;
 
         CardName.Text = p.Name;
-        CardPublisher.Text = string.IsNullOrWhiteSpace(p.Publisher) ? "Издатель не указан" : p.Publisher;
+        CardPublisher.Text = isRecentlyUninstalled
+            ? "Удалённая программа"
+            : (string.IsNullOrWhiteSpace(p.Publisher) ? "—" : p.Publisher);
         CardIcon.Source = IconLoader.GetIcon(p.DisplayIconPath, p.DisplayIconIndex, large: true);
 
-        MetaVersion.Text = string.IsNullOrWhiteSpace(p.Version) ? "—" : p.Version;
-        MetaSize.Text = p.EstimatedSizeBytes > 0 ? PortablePaths.FormatBytes(p.EstimatedSizeBytes) : "Не указан";
-        MetaSource.Text = p.Source switch
-        {
-            ProgramSource.Store => $"Microsoft Store ({p.Architecture})",
-            ProgramSource.Dropped => "Портативный или внешний файл",
-            _ => p.IsGhost ? "Битая запись (папка не найдена)" : $"Обычная программа ({p.Architecture})"
-        };
-        MetaLocation.Text = string.IsNullOrWhiteSpace(p.InstallLocation) ? "Не указана" : p.InstallLocation;
+        MetaCard.Visibility = isRecentlyUninstalled && string.IsNullOrWhiteSpace(p.InstallLocation)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
 
+        MetaVersion.Text = string.IsNullOrWhiteSpace(p.Version) ? "—" : p.Version;
+        MetaSize.Text = p.EstimatedSizeBytes > 0 ? PortablePaths.FormatBytes(p.EstimatedSizeBytes) : "—";
+        MetaSource.Text = isRecentlyUninstalled
+            ? "Удалена (поиск остатков)"
+            : p.Source switch
+            {
+                ProgramSource.Store => $"Microsoft Store ({p.Architecture})",
+                ProgramSource.Dropped => "Внешний файл / поиск по имени",
+                _ => p.IsGhost ? "Битая запись" : $"Обычная ({p.Architecture})"
+            };
+        MetaLocation.Text = string.IsNullOrWhiteSpace(p.InstallLocation) ? "—" : p.InstallLocation;
+
+        UninstallBtn.Visibility = isRecentlyUninstalled ? Visibility.Collapsed : Visibility.Visible;
         UninstallBtn.IsEnabled = p.Source == ProgramSource.Store || !string.IsNullOrWhiteSpace(p.UninstallCommand);
-        RemoveGhostBtn.Visibility = p.IsGhost ? Visibility.Visible : Visibility.Collapsed;
+        BackupBtn.Visibility = isRecentlyUninstalled ? Visibility.Collapsed : Visibility.Visible;
+        RemoveGhostBtn.Visibility = !isRecentlyUninstalled && p.IsGhost ? Visibility.Visible : Visibility.Collapsed;
         ShowOnMapBtn.IsEnabled = !string.IsNullOrWhiteSpace(p.InstallLocation) && Directory.Exists(p.InstallLocation);
         OpenFolderBtn.IsEnabled = !string.IsNullOrWhiteSpace(p.InstallLocation) && Directory.Exists(p.InstallLocation);
     }
@@ -198,27 +291,107 @@ public partial class ProgramsView : UserControl
     {
         if (_selected is null) return;
         var target = _selected;
+        int startGen = _selectionGeneration;
+
         UninstallBtn.IsEnabled = false;
-        _main.ShowToast($"Запущено штатное удаление «{target.Name}»...");
+        _main.ShowToast($"Удаление «{target.Name}»...");
 
         var res = await _main.Services.Programs.RunStandardUninstallAsync(target);
         _main.ShowToast(res.Message);
-        UninstallBtn.IsEnabled = true;
 
-        if (res.Success)
+        // Refresh installed list on the left WITHOUT wiping the active card on the right
+        await LoadProgramsAsync();
+
+        bool stillInstalled = _allPrograms.Any(r =>
+            string.Equals(r.Program.Id, target.Id, StringComparison.OrdinalIgnoreCase));
+
+        if (!stillInstalled)
         {
-            await ScanLeftoversInternalAsync(target);
-            await LoadProgramsAsync();
+            _main.Services.RecentlyUninstalled.AddOrUpdate(target);
+            UpdateUninstalledTabLabel();
+            if (_selectionGeneration == startGen)
+            {
+                ShowProgramCard(target, isRecentlyUninstalled: true);
+                await ScanLeftoversInternalAsync(target);
+            }
         }
+        else if (_selectionGeneration == startGen)
+        {
+            UninstallBtn.IsEnabled = true;
+        }
+    }
+
+    private void DismissUninstalled_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null) return;
+        _main.Services.RecentlyUninstalled.Remove(_selected.Id);
+        UpdateUninstalledTabLabel();
+        if (FilterUninstalled.IsChecked == true)
+            ApplyFilter();
+        CardPanel.Visibility = Visibility.Collapsed;
+        EmptyCardHint.Visibility = Visibility.Visible;
+        _selected = null;
+        _selectedIsUninstalled = false;
+    }
+
+    private void ManualLeftoverBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            RunManualLeftoverSearch();
+            e.Handled = true;
+        }
+    }
+
+    private void ManualLeftoverSearch_Click(object sender, RoutedEventArgs e) => RunManualLeftoverSearch();
+
+    private void RunManualLeftoverSearch()
+    {
+        var query = (ManualLeftoverBox.Text ?? "").Trim();
+        if (query.Length < 2)
+        {
+            _main.ShowToast("Введите минимум 2 символа названия программы.");
+            return;
+        }
+
+        var adHoc = new InstalledProgram(
+            Id: $"manual:{query.ToLowerInvariant()}",
+            Name: query,
+            Publisher: "",
+            Version: "",
+            InstallDate: "",
+            EstimatedSizeBytes: 0,
+            InstallLocation: "",
+            UninstallCommand: "",
+            QuietUninstallCommand: "",
+            DisplayIconPath: "",
+            DisplayIconIndex: 0,
+            RegistryKeyPath: "",
+            IsMachineHive: false,
+            Architecture: "",
+            Source: ProgramSource.Dropped,
+            IsGhost: false,
+            IsPortableOrUnlisted: true
+        );
+
+        ShowProgramCard(adHoc, isRecentlyUninstalled: true);
+        DismissUninstalledBtn.Visibility = Visibility.Collapsed;
+        _ = ScanLeftoversInternalAsync(adHoc);
     }
 
     private void RemoveGhost_Click(object sender, RoutedEventArgs e)
     {
         if (_selected is null || !_selected.IsGhost) return;
+        if (_selected.IsMachineHive && !Win32Interop.IsElevated())
+        {
+            _main.PromptAndRelaunchAsAdmin($"Запись «{_selected.Name}» находится в системном разделе реестра.");
+            return;
+        }
+
         if (!ConfirmDialog.Ask(
                 _main,
                 "Удалить битую запись?",
-                $"Запись «{_selected.Name}» ссылается на несуществующую папку. Удалить её из списка установленных программ Windows?",
+                $"Запись «{_selected.Name}» ссылается на несуществующую папку. Удалить её из списка программ?",
                 "Удалить запись",
                 isDanger: true))
         {
@@ -243,7 +416,7 @@ public partial class ProgramsView : UserControl
         var candidates = await _main.Services.Programs.FindSettingsBackupCandidatesAsync(_selected);
         if (candidates.Count == 0)
         {
-            _main.ShowToast("Для этой программы не найдены папки настроек в AppData.");
+            _main.ShowToast("Папки настроек в AppData не найдены.");
             BackupBtn.IsEnabled = true;
             return;
         }
@@ -267,32 +440,62 @@ public partial class ProgramsView : UserControl
 
         LeftoversProgress.Visibility = Visibility.Visible;
         LeftoversEmpty.Visibility = Visibility.Visible;
-        LeftoversEmpty.Text = "Поиск оставшихся файлов, ярлыков и записей реестра...";
+        LeftoversEmpty.Text = "Поиск остатков...";
         LeftoversList.Visibility = Visibility.Collapsed;
+        SelectAllLeftoversBtn.Visibility = Visibility.Collapsed;
+        ClearLeftoversBtn.Visibility = Visibility.Collapsed;
 
         try
         {
-            var found = await _main.Services.Programs.ScanLeftoversAsync(target, _leftoverCts.Token);
-            if (gen != _selectionGeneration) return; // Ignore stale response
+            var activeLocations = _allPrograms
+                .Where(r => !string.Equals(r.Program.Id, target.Id, StringComparison.OrdinalIgnoreCase))
+                .Select(r => r.Program.InstallLocation)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToList();
+
+            var found = target.Source == ProgramSource.Dropped && string.IsNullOrWhiteSpace(target.InstallLocation)
+                ? await _main.Services.Programs.ScanLeftoversByQueryAsync(target.Name, null, _leftoverCts.Token, activeLocations)
+                : await _main.Services.Programs.ScanLeftoversAsync(target, _leftoverCts.Token, activeLocations);
+
+            if (gen != _selectionGeneration) return;
 
             _leftovers = found;
             LeftoversProgress.Visibility = Visibility.Collapsed;
             if (found.Count == 0)
             {
-                LeftoversEmpty.Text = "Чисто — очевидных остатков не обнаружено.";
-                LeftoversHeader.Text = "Остатки программы (0)";
+                LeftoversEmpty.Text = "Остатков не найдено.";
+                LeftoversHeader.Text = "Остатки (0)";
             }
             else
             {
                 LeftoversEmpty.Visibility = Visibility.Collapsed;
                 LeftoversList.ItemsSource = found;
                 LeftoversList.Visibility = Visibility.Visible;
+                SelectAllLeftoversBtn.Visibility = Visibility.Visible;
+                ClearLeftoversBtn.Visibility = Visibility.Visible;
                 var total = found.Where(f => !f.IsRegistryKey).Sum(f => f.SizeBytes);
-                LeftoversHeader.Text = $"Найдено остатков: {found.Count} ({PortablePaths.FormatBytes(total)})";
+                LeftoversHeader.Text = $"Найдено: {found.Count} ({PortablePaths.FormatBytes(total)})";
             }
             UpdateLeftoverButtons();
         }
         catch (OperationCanceledException) { }
+    }
+
+    private void SelectAllLeftovers_Click(object sender, RoutedEventArgs e)
+    {
+        // Only auto-select high-confidence matches; probable matches require explicit user click
+        bool anyHigh = _leftovers.Any(l => l.Confidence == LeftoverConfidence.High);
+        foreach (var l in _leftovers)
+            l.IsSelected = !anyHigh || l.Confidence == LeftoverConfidence.High;
+        LeftoversList.Items.Refresh();
+        UpdateLeftoverButtons();
+    }
+
+    private void ClearLeftovers_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var l in _leftovers) l.IsSelected = false;
+        LeftoversList.Items.Refresh();
+        UpdateLeftoverButtons();
     }
 
     private void LeftoverCheck_Click(object sender, RoutedEventArgs e) => UpdateLeftoverButtons();
@@ -315,11 +518,17 @@ public partial class ProgramsView : UserControl
 
     private async void LeftoverDelete_Click(object sender, RoutedEventArgs e)
     {
-        var count = _leftovers.Count(l => l.IsSelected);
+        var selected = _leftovers.Where(l => l.IsSelected).ToList();
+        if (selected.Any(s => s.IsMachineRegistry) && !Win32Interop.IsElevated())
+        {
+            _main.PromptAndRelaunchAsAdmin("Среди выбранных остатков есть системные разделы реестра.");
+            return;
+        }
+
         if (!ConfirmDialog.Ask(
                 _main,
                 "Удалить выбранные остатки?",
-                $"Выбранные элементы ({count}) будут удалены навсегда без помещения в карантин.",
+                $"Будет удалено навсегда: {selected.Count} элементов.",
                 "Удалить навсегда",
                 isDanger: true))
         {
@@ -350,6 +559,23 @@ public partial class ProgramsView : UserControl
         LeftoversList.ItemsSource = _leftovers;
         UpdateLeftoverButtons();
         _main.RefreshQuarantineBadge();
+
+        if (_leftovers.Count == 0)
+        {
+            LeftoversList.Visibility = Visibility.Collapsed;
+            LeftoversEmpty.Visibility = Visibility.Visible;
+            LeftoversEmpty.Text = "Все остатки убраны.";
+            LeftoversHeader.Text = "Остатки (0)";
+            SelectAllLeftoversBtn.Visibility = Visibility.Collapsed;
+            ClearLeftoversBtn.Visibility = Visibility.Collapsed;
+            if (_selectedIsUninstalled && _selected is not null)
+            {
+                _main.Services.RecentlyUninstalled.Remove(_selected.Id);
+                UpdateUninstalledTabLabel();
+                if (FilterUninstalled.IsChecked == true) ApplyFilter();
+            }
+        }
+
         _main.ShowToast($"Готово: обработано {ok}" + (fail > 0 ? $", ошибок: {fail}" : "."));
     }
 

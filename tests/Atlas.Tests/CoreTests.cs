@@ -178,4 +178,53 @@ public sealed class CoreTests : IDisposable
             Assert.True(t.Y + t.Height <= 600.01);
         });
     }
+
+    [Fact]
+    public void RecentlyUninstalledStore_PersistsAddsUpdatesAndRemoves()
+    {
+        var store = new RecentlyUninstalledStore(_paths);
+        Assert.Empty(store.List());
+
+        var prog = new InstalledProgram(
+            Id: "win32:test-app",
+            Name: "Example Tool",
+            Publisher: "Example Inc",
+            Version: "1.0",
+            InstallDate: "01.01.2026",
+            EstimatedSizeBytes: 1024,
+            InstallLocation: @"C:\Tools\ExampleTool",
+            UninstallCommand: "",
+            QuietUninstallCommand: "",
+            DisplayIconPath: "",
+            DisplayIconIndex: 0,
+            RegistryKeyPath: "",
+            IsMachineHive: false,
+            Architecture: "x64",
+            Source: ProgramSource.Win32,
+            IsGhost: false
+        );
+
+        store.AddOrUpdate(prog);
+        store.AddOrUpdate(prog); // deduplicate
+        var list = store.List();
+        Assert.Single(list);
+        Assert.Equal("Example Tool", list[0].Name);
+
+        // Reload from disk with fresh instance
+        var reloaded = new RecentlyUninstalledStore(_paths);
+        Assert.Single(reloaded.List());
+
+        reloaded.Remove(prog.Id);
+        Assert.Empty(reloaded.List());
+    }
+
+    [Fact]
+    public void ProgramsService_BuildMatchTokens_HandlesCompoundAndPublisherNames()
+    {
+        var tokens = ProgramsService.BuildMatchTokens("ExampleSuite Pro", "AcmeSoft Ltd");
+        Assert.Contains("examplesuitepro", tokens);
+        Assert.Contains("examplesuite", tokens);
+        Assert.Contains("example", tokens);
+        Assert.Contains("acmesoft", tokens);
+    }
 }

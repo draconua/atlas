@@ -13,6 +13,7 @@ public sealed class AppServices : IDisposable
     public JournalService Journal { get; }
     public QuarantineService Quarantine { get; }
     public BackupService Backups { get; }
+    public RecentlyUninstalledStore RecentlyUninstalled { get; }
     public ProgramsService Programs { get; }
     public TreemapService Treemap { get; }
     public CleanupService Cleanup { get; }
@@ -27,6 +28,7 @@ public sealed class AppServices : IDisposable
         Journal = new JournalService(Paths);
         Quarantine = new QuarantineService(Paths, Safety, Journal);
         Backups = new BackupService(Paths, Safety, Journal);
+        RecentlyUninstalled = new RecentlyUninstalledStore(Paths);
         Programs = new ProgramsService(Safety, Quarantine, Journal);
         Treemap = new TreemapService();
         Cleanup = new CleanupService(Safety, Quarantine, Journal);

@@ -22,7 +22,18 @@ public partial class CleanupView : UserControl
         SearchFolderBox.Text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         UpdateBinLabel();
         UpdateCategoryUi();
+        Loaded += async (_, _) =>
+        {
+            if (!_resultsByCategory.ContainsKey(_currentCategory) && IsAutoScanCategory(_currentCategory))
+                await RunScanAsync(_currentCategory);
+        };
     }
+
+    private static bool IsAutoScanCategory(CleanupCategory cat) => cat is
+        CleanupCategory.TempFiles or
+        CleanupCategory.AppCaches or
+        CleanupCategory.OldInstallers or
+        CleanupCategory.BrokenShortcuts;
 
     private void UpdateBinLabel()
     {
@@ -56,6 +67,8 @@ public partial class CleanupView : UserControl
         {
             _currentCategory = cat;
             UpdateCategoryUi();
+            if (!_resultsByCategory.ContainsKey(cat) && IsAutoScanCategory(cat))
+                _ = RunScanAsync(cat);
         }
     }
 
@@ -77,15 +90,20 @@ public partial class CleanupView : UserControl
         {
             ResultsList.Visibility = Visibility.Collapsed;
             EmptyText.Visibility = Visibility.Visible;
-            EmptyText.Text = _currentCategory switch
-            {
-                CleanupCategory.AppCaches => "Нажмите «Сканировать раздел». Atlas проверит только безопасные папки кэша (Telegram, Discord, Steam, Chrome, Edge, Brave, Firefox). Переписки, пароли и логины не затрагиваются.",
-                CleanupCategory.Duplicates => "Выберите папку (например, «Загрузки» или «Документы») и нажмите «Сканировать раздел». Atlas ищет только точные побайтовые копии и защищает последнюю копию.",
-                CleanupCategory.LargeFiles => "Выберите папку и минимальный размер, затем нажмите «Сканировать раздел».",
-                CleanupCategory.OldInstallers => "Нажмите «Сканировать раздел», чтобы найти старые установщики (.exe, .msi) старше 30 дней в «Загрузках».",
-                CleanupCategory.BrokenShortcuts => "Нажмите «Сканировать раздел», чтобы найти ярлыки, ведущие к удалённым программам.",
-                _ => "Нажмите «Сканировать раздел», чтобы найти временные файлы Windows и кэш эскизов."
-            };
+            bool scanned = _resultsByCategory.ContainsKey(_currentCategory);
+            EmptyText.Text = !scanned
+                ? (IsAutoScanCategory(_currentCategory)
+                    ? "Загрузка..."
+                    : "Выберите папку и нажмите «Обновить».")
+                : _currentCategory switch
+                {
+                    CleanupCategory.AppCaches => "Кэши не найдены.",
+                    CleanupCategory.Duplicates => "Дубликатов не найдено.",
+                    CleanupCategory.LargeFiles => "Крупных файлов не найдено.",
+                    CleanupCategory.OldInstallers => "Старых установщиков нет.",
+                    CleanupCategory.BrokenShortcuts => "Битых ярлыков нет.",
+                    _ => "Временных файлов не найдено."
+                };
         }
 
         UpdateQueueFooter();

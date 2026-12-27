@@ -6,19 +6,26 @@ using Microsoft.Win32;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Atlas.App.Views;
 
+public sealed record DriveComboItem(string Path, string Display)
+{
+    public override string ToString() => Display;
+}
+
 public partial class SpaceMapView : UserControl
 {
-    private sealed record DriveComboItem(string Path, string Display);
-
     private readonly MainWindow _main;
     private CancellationTokenSource? _scanCts;
     private TreemapNode? _scannedRoot;
     private TreemapNode? _currentViewNode;
     private readonly Stack<TreemapNode> _history = new();
+    private bool _suppressDriveAutoScan;
+    private bool _explicitPathRequested;
+    private string _activeScanPath = "";
 
     public SpaceMapView(MainWindow main)
     {
@@ -26,6 +33,7 @@ public partial class SpaceMapView : UserControl
         InitializeComponent();
 
         LoadDrives();
+        Loaded += SpaceMapView_Loaded;
 
         MapControl.DrillDownRequested += (_, node) => DrillInto(node);
         MapControl.OpenInExplorerRequested += (_, node) => Win32Interop.RevealInExplorer(node.FullPath);
@@ -46,12 +54,38 @@ public partial class SpaceMapView : UserControl
         dpd?.AddValueChanged(MapControl, (_, _) => UpdateSelectedUi());
     }
 
+    private void SpaceMapView_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (!_explicitPathRequested && _scannedRoot is null && _scanCts is null && DriveCombo.SelectedItem is DriveComboItem item)
+        {
+            _ = RunScanAsync(item.Path);
+        }
+    }
+
     private void LoadDrives()
     {
-        var drives = TreemapService.GetDrives();
-        var items = drives.Select(d => new DriveComboItem(d.Name, $"{d.Name}  ({PortablePaths.FormatBytes(d.UsedBytes)} занято)")).ToList();
-        DriveCombo.ItemsSource = items;
-        if (items.Count > 0) DriveCombo.SelectedIndex = 0;
+        _suppressDriveAutoScan = true;
+        try
+        {
+            var drives = TreemapService.GetDrives();
+            var items = drives.Select(d => new DriveComboItem(d.Name, $"{d.Name}  ({PortablePaths.FormatBytes(d.UsedBytes)} из {PortablePaths.FormatBytes(d.TotalBytes)})")).ToList();
+            DriveCombo.ItemsSource = items;
+            if (items.Count > 0) DriveCombo.SelectedIndex = 0;
+        }
+        finally
+        {
+            _suppressDriveAutoScan = false;
+        }
+    }
+
+    private void DriveCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressDriveAutoScan || !IsLoaded) return;
+        if (DriveCombo.SelectedItem is DriveComboItem item)
+        {
+            _explicitPathRequested = true;
+            _ = RunScanAsync(item.Path);
+        }
     }
 
     public void StartScanForPath(string path)
@@ -61,22 +95,24 @@ public partial class SpaceMapView : UserControl
             _main.ShowToast("Указанная папка не существует.");
             return;
         }
+        _explicitPathRequested = true;
         _ = RunScanAsync(path);
     }
 
     private void Scan_Click(object sender, RoutedEventArgs e)
     {
-        if (DriveCombo.SelectedItem is DriveComboItem item)
-        {
+        if (!string.IsNullOrWhiteSpace(_activeScanPath) && Directory.Exists(_activeScanPath))
+            _ = RunScanAsync(_activeScanPath);
+        else if (DriveCombo.SelectedItem is DriveComboItem item)
             _ = RunScanAsync(item.Path);
-        }
     }
 
     private void PickFolder_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog { Title = "Выберите папку для анализа места на диске" };
+        var dlg = new OpenFolderDialog { Title = "Выберите папку" };
         if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
         {
+            _explicitPathRequested = true;
             _ = RunScanAsync(dlg.FolderName);
         }
     }
@@ -84,7 +120,9 @@ public partial class SpaceMapView : UserControl
     private async Task RunScanAsync(string rootPath)
     {
         CancelRunning();
-        _scanCts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _scanCts = cts;
+        _activeScanPath = rootPath;
         _history.Clear();
         _scannedRoot = null;
         _currentViewNode = null;
@@ -94,22 +132,22 @@ public partial class SpaceMapView : UserControl
         StopBtn.Visibility = Visibility.Visible;
         ScanStatusBar.Visibility = Visibility.Visible;
         ScanProgressBar.Visibility = Visibility.Visible;
-        ScanStatsText.Text = "Начинаем сканирование...";
+        HeaderSummaryText.Text = $"{rootPath} — сканирование...";
+        ScanStatsText.Text = "Сканирование...";
         ScanCurrentPathText.Text = rootPath;
 
         var progress = new Progress<TreemapScanProgress>(p =>
         {
-            if (_scanCts is null || (_scanCts.IsCancellationRequested && !p.IsComplete))
-                return;
+            if (!ReferenceEquals(_scanCts, cts)) return;
+            if (cts.IsCancellationRequested && !p.IsComplete) return;
 
+            var summary = $"{PortablePaths.FormatBytes(p.TotalBytes)} · {p.ScannedFiles:N0} файлов · {p.ScannedFolders:N0} папок";
             ScanStatsText.Text = p.IsComplete
-                ? (p.WasCanceled
-                    ? $"Остановлено: найдено {PortablePaths.FormatBytes(p.TotalBytes)} • файлов: {p.ScannedFiles:N0}"
-                    : $"Готово: {PortablePaths.FormatBytes(p.TotalBytes)} • файлов: {p.ScannedFiles:N0} • папок: {p.ScannedFolders:N0}")
-                : $"Сканирование: {PortablePaths.FormatBytes(p.TotalBytes)} • файлов: {p.ScannedFiles:N0} • папок: {p.ScannedFolders:N0}";
+                ? (p.WasCanceled ? $"Остановлено: {summary}" : summary)
+                : $"Сканирование: {summary}";
+            HeaderSummaryText.Text = $"{rootPath} — {summary}";
             ScanCurrentPathText.Text = p.CurrentPath;
 
-            // Live SpaceSniffer-style progressive rendering!
             if (_currentViewNode is null || ReferenceEquals(_currentViewNode, _scannedRoot) || _history.Count == 0)
             {
                 MapControl.RootNode = p.RootSnapshot;
@@ -117,9 +155,12 @@ public partial class SpaceMapView : UserControl
             }
         });
 
+        bool hadError = false;
         try
         {
-            var fullTree = await _main.Services.Treemap.ScanAsync(rootPath, progress, _scanCts.Token);
+            var fullTree = await _main.Services.Treemap.ScanAsync(rootPath, progress, cts.Token);
+            if (!ReferenceEquals(_scanCts, cts)) return;
+
             _scannedRoot = fullTree;
             _currentViewNode = fullTree;
             MapControl.RootNode = fullTree;
@@ -129,13 +170,23 @@ public partial class SpaceMapView : UserControl
         }
         catch (Exception ex)
         {
-            ScanStatsText.Text = $"Ошибка: {ex.Message}";
-            ScanProgressBar.Visibility = Visibility.Collapsed;
+            hadError = true;
+            if (ReferenceEquals(_scanCts, cts))
+            {
+                ScanStatsText.Text = $"Ошибка: {ex.Message}";
+                ScanProgressBar.Visibility = Visibility.Collapsed;
+            }
         }
         finally
         {
-            ScanBtn.IsEnabled = true;
-            StopBtn.Visibility = Visibility.Collapsed;
+            if (ReferenceEquals(_scanCts, cts))
+            {
+                _scanCts = null;
+                ScanBtn.IsEnabled = true;
+                StopBtn.Visibility = Visibility.Collapsed;
+                if (!cts.IsCancellationRequested && !hadError)
+                    ScanStatusBar.Visibility = Visibility.Collapsed;
+            }
         }
     }
 
@@ -179,6 +230,15 @@ public partial class SpaceMapView : UserControl
             MapControl.RootNode = _scannedRoot;
             UpdateBreadcrumbs(_scannedRoot);
             UpdateNavButtons();
+        }
+    }
+
+    private void View_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Back && Keyboard.FocusedElement is not TextBox)
+        {
+            Up_Click(sender, e);
+            e.Handled = true;
         }
     }
 
@@ -246,7 +306,7 @@ public partial class SpaceMapView : UserControl
         if (node is null)
         {
             SelectedNameText.Text = "Ничего не выбрано";
-            SelectedMetaText.Text = "Щёлкните по любому блоку для выбора или дважды для входа в папку";
+            SelectedMetaText.Visibility = Visibility.Collapsed;
             OpenInsideBtn.IsEnabled = false;
             ExplorerBtn.IsEnabled = false;
             QuarantineBtn.IsEnabled = false;
@@ -254,9 +314,10 @@ public partial class SpaceMapView : UserControl
             return;
         }
 
-        SelectedNameText.Text = $"{node.Name}  •  {PortablePaths.FormatBytes(node.SizeBytes)}";
+        SelectedNameText.Text = $"{node.Name}  ·  {PortablePaths.FormatBytes(node.SizeBytes)}";
+        SelectedMetaText.Visibility = Visibility.Visible;
         SelectedMetaText.Text = node.IsSyntheticOther
-            ? "Группа мелких элементов — нажмите «Войти», чтобы увидеть список"
+            ? "Сгруппированные мелкие файлы"
             : node.FullPath;
 
         OpenInsideBtn.IsEnabled = node.IsDirectory || node.IsSyntheticOther;
@@ -295,7 +356,7 @@ public partial class SpaceMapView : UserControl
         if (node.IsSyntheticOther || string.IsNullOrWhiteSpace(node.FullPath)) return;
         var res = await _main.Services.Quarantine.MoveToQuarantineAsync(
             node.FullPath,
-            "Перемещено пользователем с карты пространства",
+            "Перемещено с карты пространства",
             node.Name);
 
         _main.ShowToast(res.Message);
@@ -314,14 +375,14 @@ public partial class SpaceMapView : UserControl
         var safety = _main.Services.Safety.ValidateTarget(node.FullPath);
         if (!safety.IsAllowed)
         {
-            _main.ShowToast(safety.Reason ?? "Удаление заблокировано системой безопасности.");
+            _main.ShowToast(safety.Reason ?? "Удаление заблокировано.");
             return;
         }
 
         if (!ConfirmDialog.Ask(
                 _main,
                 "Удалить навсегда?",
-                $"Объект «{node.Name}» ({PortablePaths.FormatBytes(node.SizeBytes)}) будет удалён без возможности восстановления.\n\nПуть: {node.FullPath}",
+                $"Объект «{node.Name}» ({PortablePaths.FormatBytes(node.SizeBytes)}) будет удалён без возможности восстановления.\n\n{node.FullPath}",
                 "Удалить навсегда",
                 isDanger: true))
         {
@@ -353,7 +414,7 @@ public partial class SpaceMapView : UserControl
         }
         else
         {
-            _main.ShowToast("Не удалось удалить объект. Возможно, он занят другой программой или нужны права администратора.");
+            _main.ShowToast("Не удалось удалить. Возможно, файл занят или нужны права администратора.");
         }
     }
 

@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Management" Version="10.0.0" />
+    <InternalsVisibleTo Include="Atlas.Tests" />
   </ItemGroup>
 </Project>

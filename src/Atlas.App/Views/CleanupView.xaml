@@ -14,13 +14,13 @@
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <StackPanel>
                 <TextBlock Text="Очистка и поиск" FontSize="22" FontWeight="SemiBold"/>
-                <TextBlock Text="Atlas всегда объясняет, что и почему предлагает убрать. Галочки не ставятся автоматически."
+                <TextBlock x:Name="SubtitleText" Text="Безопасная очистка и поиск дубликатов"
                            FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button x:Name="EmptyBinBtn" Content="Очистить корзину" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="EmptyBin_Click"/>
+                <Button x:Name="EmptyBinBtn" Content="Корзина" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="EmptyBin_Click"/>
                 <Button x:Name="CancelBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="Cancel_Click"/>
-                <Button x:Name="ScanBtn" Content="Сканировать раздел" Style="{StaticResource PrimaryButton}" Click="Scan_Click"/>
+                <Button x:Name="ScanBtn" Content="Обновить" Style="{StaticResource PrimaryButton}" Click="Scan_Click"/>
             </StackPanel>
         </Grid>
 

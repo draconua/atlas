@@ -53,6 +53,7 @@ public sealed class LeftoverItem
     public long SizeBytes { get; init; }
     public bool IsRegistryKey { get; init; }
     public bool IsMachineRegistry { get; init; }
+    public RegistryView RegistryViewKind { get; init; } = RegistryView.Default;
     public bool IsDirectory { get; init; }
     public LeftoverConfidence Confidence { get; init; }
     public bool IsSelected { get; set; }
@@ -520,27 +521,53 @@ public sealed class ProgramsService
         }, ct);
     }
 
-    public Task<List<LeftoverItem>> ScanLeftoversAsync(InstalledProgram program, CancellationToken ct = default)
+    public Task<List<LeftoverItem>> ScanLeftoversAsync(InstalledProgram program, CancellationToken ct = default, IEnumerable<string>? protectedInstallLocations = null)
+    {
+        return ScanLeftoversCoreAsync(program.Name, program.Publisher, program.InstallLocation, protectedInstallLocations, ct);
+    }
+
+    public Task<List<LeftoverItem>> ScanLeftoversByQueryAsync(string queryName, string? knownInstallPath = null, CancellationToken ct = default, IEnumerable<string>? protectedInstallLocations = null)
+    {
+        var trimmed = (queryName ?? "").Trim();
+        if (trimmed.Length < 2)
+            return Task.FromResult(new List<LeftoverItem>());
+
+        return ScanLeftoversCoreAsync(trimmed, "", knownInstallPath ?? "", protectedInstallLocations, ct);
+    }
+
+    private Task<List<LeftoverItem>> ScanLeftoversCoreAsync(string appName, string publisher, string installLocation, IEnumerable<string>? protectedInstallLocations, CancellationToken ct)
     {
         return Task.Run(() =>
         {
             var results = new List<LeftoverItem>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var tokens = BuildMatchTokens(program.Name, program.Publisher);
+            var tokens = BuildMatchTokens(appName, publisher);
+            var protectedDirs = (protectedInstallLocations ?? [])
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => Path.GetFullPath(p).TrimEnd('\\'))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            bool IsProtectedByActiveProgram(string candidateDir)
+            {
+                if (protectedDirs.Count == 0) return false;
+                var norm = Path.GetFullPath(candidateDir).TrimEnd('\\');
+                return protectedDirs.Any(pd => SafetyGuard.IsSameOrUnder(pd, norm) || SafetyGuard.IsSameOrUnder(norm, pd));
+            }
 
             // 1. Install location itself if still exists
-            if (!string.IsNullOrWhiteSpace(program.InstallLocation) && Directory.Exists(program.InstallLocation))
+            if (!string.IsNullOrWhiteSpace(installLocation) && Directory.Exists(installLocation))
             {
-                var check = _safety.ValidateTarget(program.InstallLocation);
-                if (check.IsAllowed && seen.Add(program.InstallLocation))
+                var check = _safety.ValidateTarget(installLocation);
+                if (check.IsAllowed && seen.Add(installLocation))
                 {
-                    long size = QuarantineService.CalculateDirectorySizeSafe(program.InstallLocation, ct);
+                    long size = QuarantineService.CalculateDirectorySizeSafe(installLocation, ct);
                     results.Add(new LeftoverItem
                     {
-                        Path = program.InstallLocation,
-                        DisplayName = Path.GetFileName(program.InstallLocation.TrimEnd('\\')),
+                        Path = installLocation,
+                        DisplayName = Path.GetFileName(installLocation.TrimEnd('\\')),
                         KindLabel = "Папка установки",
-                        Reason = $"Указана в карточке программы «{program.Name}» как место установки.",
+                        Reason = $"Указана в карточке программы «{appName}» как место установки.",
                         SizeBytes = size,
                         IsDirectory = true,
                         Confidence = LeftoverConfidence.High
@@ -548,18 +575,20 @@ public sealed class ProgramsService
                 }
             }
 
-            // 2. User data folders
-            var searchRoots = new (string Path, string Label)[]
+            // 2. User data, common data, and matching Program Files folders
+            var searchRoots = new (string Path, string Label, bool RequireExactToken)[]
             {
-                (Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Настройки и профиль"),
-                (Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Локальные данные и кэш"),
-                (Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Общие данные программ"),
-                (Path.GetTempPath(), "Временные файлы")
+                (Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Настройки и профиль", false),
+                (Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Локальные данные и кэш", false),
+                (Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Общие данные программ", false),
+                (Path.GetTempPath(), "Временные файлы", false),
+                (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Папка программ (x64)", true),
+                (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Папка программ (x86)", true)
             };
 
             if (tokens.Count > 0)
             {
-                foreach (var (root, label) in searchRoots)
+                foreach (var (root, label, exactOnly) in searchRoots)
                 {
                     if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
                     ct.ThrowIfCancellationRequested();
@@ -569,12 +598,14 @@ public sealed class ProgramsService
                         {
                             ct.ThrowIfCancellationRequested();
                             var name = Path.GetFileName(dir);
-                            var (matched, confidence, reasonWord) = EvaluateMatch(name, program.Name, tokens);
+                            var (matched, confidence, reasonWord) = EvaluateMatch(name, appName, tokens);
                             if (!matched) continue;
+                            if (exactOnly && confidence != LeftoverConfidence.High) continue;
                             if (!seen.Add(dir)) continue;
 
                             var check = _safety.ValidateTarget(dir);
                             if (!check.IsAllowed) continue;
+                            if (IsProtectedByActiveProgram(dir)) continue;
 
                             long size = QuarantineService.CalculateDirectorySizeSafe(dir, ct);
                             results.Add(new LeftoverItem
@@ -614,10 +645,10 @@ public sealed class ProgramsService
                             var target = Win32Interop.ResolveShortcutTarget(lnk);
 
                             bool targetPointsToInstall = !string.IsNullOrWhiteSpace(target) &&
-                                !string.IsNullOrWhiteSpace(program.InstallLocation) &&
-                                SafetyGuard.IsSameOrUnder(target, program.InstallLocation);
+                                !string.IsNullOrWhiteSpace(installLocation) &&
+                                SafetyGuard.IsSameOrUnder(target, installLocation);
 
-                            var (nameMatch, conf, reasonWord) = EvaluateMatch(linkName, program.Name, tokens);
+                            var (nameMatch, conf, reasonWord) = EvaluateMatch(linkName, appName, tokens);
                             if (!targetPointsToInstall && !nameMatch) continue;
                             if (!_safety.ValidateTarget(lnk).IsAllowed) continue;
 
@@ -627,7 +658,7 @@ public sealed class ProgramsService
                                 DisplayName = Path.GetFileName(lnk),
                                 KindLabel = "Ярлык",
                                 Reason = targetPointsToInstall
-                                    ? $"Ярлык ссылается на папку программы «{program.Name}»."
+                                    ? $"Ярлык ссылается на папку программы «{appName}»."
                                     : $"Название ярлыка совпадает с «{reasonWord}».",
                                 SizeBytes = new FileInfo(lnk).Length,
                                 IsDirectory = false,
@@ -638,10 +669,13 @@ public sealed class ProgramsService
                     catch { }
                 }
 
-                // 4. Registry leftover keys
-                ScanRegistryLeftovers(Registry.CurrentUser, @"SOFTWARE", false, program.Name, tokens, results, seen, ct);
-                ScanRegistryLeftovers(Registry.LocalMachine, @"SOFTWARE", true, program.Name, tokens, results, seen, ct);
-                ScanRegistryLeftovers(Registry.LocalMachine, @"SOFTWARE\WOW6432Node", true, program.Name, tokens, results, seen, ct);
+                // 4. Registry leftover keys (explicit 64/32 views)
+                using var hkcu = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default);
+                using var hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                using var hklm32 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32);
+                ScanRegistryLeftovers(hkcu, @"SOFTWARE", false, RegistryView.Default, appName, tokens, results, seen, ct);
+                ScanRegistryLeftovers(hklm64, @"SOFTWARE", true, RegistryView.Registry64, appName, tokens, results, seen, ct);
+                ScanRegistryLeftovers(hklm32, @"SOFTWARE", true, RegistryView.Registry32, appName, tokens, results, seen, ct);
             }
 
             return results
@@ -656,6 +690,7 @@ public sealed class ProgramsService
         RegistryKey hive,
         string subPath,
         bool isMachine,
+        RegistryView viewKind,
         string appName,
         List<string> tokens,
         List<LeftoverItem> results,
@@ -666,7 +701,8 @@ public sealed class ProgramsService
         {
             using var root = hive.OpenSubKey(subPath, writable: false);
             if (root is null) return;
-            var hiveLabel = isMachine ? "HKLM" : "HKCU";
+            var viewSuffix = viewKind == RegistryView.Registry32 ? " (32-бит)" : (viewKind == RegistryView.Registry64 ? " (64-бит)" : "");
+            var hiveLabel = isMachine ? $"HKLM{viewSuffix}" : "HKCU";
 
             foreach (var keyName in root.GetSubKeyNames())
             {
@@ -682,18 +718,19 @@ public sealed class ProgramsService
                 var (matched, conf, reasonWord) = EvaluateMatch(keyName, appName, tokens);
                 if (!matched) continue;
 
-                var fullKey = $"{hiveLabel}\\{subPath}\\{keyName}";
+                var fullKey = $"{hiveLabel}\\{viewKind}\\{subPath}\\{keyName}";
                 if (!seen.Add(fullKey)) continue;
 
                 results.Add(new LeftoverItem
                 {
                     Path = $"{subPath}\\{keyName}",
                     DisplayName = $"{hiveLabel}\\...\\{keyName}",
-                    KindLabel = isMachine ? "Реестр (система)" : "Реестр (пользователь)",
+                    KindLabel = isMachine ? $"Реестр (система{viewSuffix})" : "Реестр (пользователь)",
                     Reason = $"Раздел настроек в реестре совпадает с «{reasonWord}».",
                     SizeBytes = 0,
                     IsRegistryKey = true,
                     IsMachineRegistry = isMachine,
+                    RegistryViewKind = viewKind,
                     Confidence = conf
                 });
             }
@@ -710,7 +747,9 @@ public sealed class ProgramsService
 
             try
             {
-                var hive = item.IsMachineRegistry ? Registry.LocalMachine : Registry.CurrentUser;
+                using var hive = RegistryKey.OpenBaseKey(
+                    item.IsMachineRegistry ? RegistryHive.LocalMachine : RegistryHive.CurrentUser,
+                    item.IsMachineRegistry ? item.RegistryViewKind : RegistryView.Default);
                 var parentPath = Path.GetDirectoryName(item.Path);
                 var keyName = Path.GetFileName(item.Path);
                 if (string.IsNullOrEmpty(parentPath) || string.IsNullOrEmpty(keyName))
@@ -750,20 +789,41 @@ public sealed class ProgramsService
         }, ct);
     }
 
-    private static List<string> BuildMatchTokens(string name, string publisher)
+    internal static List<string> BuildMatchTokens(string name, string publisher)
     {
         var tokens = new List<string>();
         var normName = NormalizeForMatch(name);
         if (normName.Length >= 4 && !StopWords.Contains(normName))
             tokens.Add(normName);
 
-        foreach (var word in Regex.Split(name, @"[^a-zA-Zа-яА-Я0-9]+"))
+        foreach (var word in Regex.Split(name ?? "", @"[^a-zA-Zа-яА-Я0-9]+"))
         {
             if (word.Length >= 4 && !StopWords.Contains(word) && !Regex.IsMatch(word, @"^\d+$"))
                 tokens.Add(word.ToLowerInvariant());
+
+            // Also split CamelCase brand tokens generically (e.g. "MyAppName" -> "myapp", "name")
+            var camelParts = Regex.Split(word, @"(?<=[a-zа-я])(?=[A-ZА-Я])");
+            if (camelParts.Length >= 2)
+            {
+                foreach (var cp in camelParts)
+                {
+                    if (cp.Length >= 5 && !StopWords.Contains(cp))
+                        tokens.Add(cp.ToLowerInvariant());
+                }
+            }
         }
 
-        return tokens.Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToList();
+        // Include distinct publisher brand token if available (non-generic)
+        if (!string.IsNullOrWhiteSpace(publisher))
+        {
+            foreach (var pw in Regex.Split(publisher, @"[^a-zA-Zа-яА-Я0-9]+"))
+            {
+                if (pw.Length >= 5 && !StopWords.Contains(pw) && !Regex.IsMatch(pw, @"^\d+$"))
+                    tokens.Add(pw.ToLowerInvariant());
+            }
+        }
+
+        return tokens.Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToList();
     }
 
     private static bool MatchesTokens(string candidate, List<string> tokens)
