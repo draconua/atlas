@@ -12,12 +12,16 @@
 
         <!-- Header -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
-            <StackPanel>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0">
                 <TextBlock Text="{DynamicResource NavCleanup}" FontSize="22" FontWeight="SemiBold"/>
                 <TextBlock x:Name="SubtitleText" Text="Безопасная очистка и поиск дубликатов"
-                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="EmptyBinBtn" Content="Корзина" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="EmptyBin_Click"/>
                 <Button x:Name="CancelBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="Cancel_Click"/>
                 <Button x:Name="ScanBtn" Content="Обновить" Style="{StaticResource PrimaryButton}" Click="Scan_Click"/>
@@ -25,30 +29,41 @@
         </Grid>
 
         <!-- Category Sub-Tabs -->
-        <Border Grid.Row="1" Margin="0,0,0,10">
+        <Border Grid.Row="1" Margin="0,0,0,8">
             <WrapPanel>
-                <RadioButton x:Name="TabTemp" Content="Временные файлы" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" IsChecked="True" Checked="Tab_Changed" Tag="TempFiles"/>
-                <RadioButton x:Name="TabCache" Content="Кэши программ" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="AppCaches"/>
-                <RadioButton x:Name="TabWin" Content="Хвосты Windows" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="WindowsLeftovers"/>
-                <RadioButton x:Name="TabInstallers" Content="Установщики" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="OldInstallers"/>
-                <RadioButton x:Name="TabDuplicates" Content="Дубликаты" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="Duplicates"/>
-                <RadioButton x:Name="TabLarge" Content="Крупные файлы" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="LargeFiles"/>
-                <RadioButton x:Name="TabShortcuts" Content="Битые ярлыки" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="BrokenShortcuts"/>
+                <RadioButton x:Name="TabTemp" Content="Временные файлы" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" IsChecked="True" Checked="Tab_Changed" Tag="TempFiles"/>
+                <RadioButton x:Name="TabCache" Content="Кэши программ" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="AppCaches"/>
+                <RadioButton x:Name="TabWin" Content="Хвосты Windows" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="WindowsLeftovers"/>
+                <RadioButton x:Name="TabInstallers" Content="Установщики" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="OldInstallers"/>
+                <RadioButton x:Name="TabDuplicates" Content="Дубликаты" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="Duplicates"/>
+                <RadioButton x:Name="TabLarge" Content="Крупные файлы" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="LargeFiles"/>
+                <RadioButton x:Name="TabShortcuts" Content="Битые ярлыки" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="BrokenShortcuts"/>
             </WrapPanel>
         </Border>
 
-        <!-- Context Options & Progress -->
+        <!-- Context Options & Progress (3 explicit non-overlapping columns!) -->
         <StackPanel Grid.Row="2" Margin="0,0,0,8">
             <Grid x:Name="OptionsBar" Margin="0,0,0,6">
-                <StackPanel x:Name="FolderPickerPanel" Orientation="Horizontal" Visibility="Collapsed">
-                    <TextBlock Text="Папка поиска:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" FontSize="12"/>
-                    <TextBox x:Name="SearchFolderBox" Width="320" Margin="0,0,8,0" IsReadOnly="True"/>
-                    <Button Content="Выбрать..." Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,0,14,0" Click="PickSearchFolder_Click"/>
-                </StackPanel>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-                <StackPanel x:Name="LargeSizePanel" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
-                    <TextBlock Text="От размера:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" FontSize="12"/>
-                    <ComboBox x:Name="MinSizeCombo" Width="120" SelectedIndex="1" SelectionChanged="MinSizeCombo_SelectionChanged">
+                <Grid x:Name="FolderPickerPanel" Grid.Column="0" Margin="0,0,12,0" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Папка:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" FontSize="12"/>
+                    <TextBox x:Name="SearchFolderBox" Grid.Column="1" Margin="0,0,6,0" IsReadOnly="True"/>
+                    <Button Grid.Column="2" Content="Выбрать..." Style="{StaticResource SecondaryButton}" Padding="10,5" Click="PickSearchFolder_Click"/>
+                </Grid>
+
+                <StackPanel x:Name="LargeSizePanel" Grid.Column="1" Orientation="Horizontal" Margin="0,0,12,0" Visibility="Collapsed">
+                    <TextBlock Text="От:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0" FontSize="12"/>
+                    <ComboBox x:Name="MinSizeCombo" Width="105" SelectedIndex="1" SelectionChanged="MinSizeCombo_SelectionChanged">
                         <ComboBoxItem Content="100 МБ" Tag="104857600"/>
                         <ComboBoxItem Content="250 МБ" Tag="262144000"/>
                         <ComboBoxItem Content="500 МБ" Tag="524288000"/>
@@ -56,9 +71,9 @@
                     </ComboBox>
                 </StackPanel>
 
-                <StackPanel x:Name="SelectHelpersPanel" Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="Выбрать все в разделе" Style="{StaticResource GhostButton}" FontSize="12" Click="SelectAllInTab_Click"/>
-                    <Button Content="Снять выбор" Style="{StaticResource GhostButton}" FontSize="12" Click="ClearInTab_Click"/>
+                <StackPanel x:Name="SelectHelpersPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Выбрать все" Style="{StaticResource GhostButton}" FontSize="12" Click="SelectAllInTab_Click"/>
+                    <Button Content="Снять" Style="{StaticResource GhostButton}" FontSize="12" Click="ClearInTab_Click"/>
                 </StackPanel>
             </Grid>
 
@@ -150,12 +165,16 @@
                 CornerRadius="6"
                 Padding="14,10">
             <Grid>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="QueueSummaryText" Text="В очереди на очистку: 0 объектов (0 Б)" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"/>
-                    <TextBlock Text="Рекомендуется отправлять сомнительные файлы в карантин" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}"/>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                    <TextBlock x:Name="QueueSummaryText" Text="В очереди на очистку: 0 объектов (0 Б)" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock Text="Рекомендуется отправлять сомнительные файлы в карантин" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
 
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="QuarantineQueueBtn" Content="В карантин" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" IsEnabled="False" Click="QuarantineQueue_Click"/>
                     <Button x:Name="DeleteQueueBtn" Content="Удалить навсегда" Style="{StaticResource DangerButton}" IsEnabled="False" Click="DeleteQueue_Click"/>
                 </StackPanel>

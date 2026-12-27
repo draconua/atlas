@@ -10,7 +10,7 @@
     <sys:String x:Key="NavDrivers">Drivers</sys:String>
     <sys:String x:Key="NavQuarantine">Quarantine &amp; Backups</sys:String>
     <sys:String x:Key="NavJournal">Journal</sys:String>
-    <sys:String x:Key="FooterPortable">Local portable mode</sys:String>
+    <sys:String x:Key="FooterPortable">Portable</sys:String>
     <sys:String x:Key="FooterNormalMode">Standard mode</sys:String>
     <sys:String x:Key="FooterAdminMode">Administrator</sys:String>
     <sys:String x:Key="FooterElevate">Run as Admin</sys:String>

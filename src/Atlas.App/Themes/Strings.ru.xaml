@@ -10,7 +10,7 @@
     <sys:String x:Key="NavDrivers">Драйверы</sys:String>
     <sys:String x:Key="NavQuarantine">Карантин и копии</sys:String>
     <sys:String x:Key="NavJournal">Журнал</sys:String>
-    <sys:String x:Key="FooterPortable">Локальный портативный режим</sys:String>
+    <sys:String x:Key="FooterPortable">Портативный</sys:String>
     <sys:String x:Key="FooterNormalMode">Обычный режим</sys:String>
     <sys:String x:Key="FooterAdminMode">Режим администратора</sys:String>
     <sys:String x:Key="FooterElevate">От администратора</sys:String>

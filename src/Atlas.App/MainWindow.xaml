@@ -132,17 +132,15 @@
                         BorderBrush="{StaticResource BorderSubtleBrush}"
                         BorderThickness="1">
                     <StackPanel>
-                        <Grid Margin="0,0,0,6">
-                            <TextBlock Text="{DynamicResource FooterPortable}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <RadioButton x:Name="LangRuBtn" Content="RU" GroupName="LangSwitch" Style="{StaticResource SubTabButton}" Padding="5,1" FontSize="10.5" Margin="0,0,2,0" IsChecked="True" Checked="Lang_Checked" Tag="ru"/>
-                                <RadioButton x:Name="LangEnBtn" Content="EN" GroupName="LangSwitch" Style="{StaticResource SubTabButton}" Padding="5,1" FontSize="10.5" Margin="0" Checked="Lang_Checked" Tag="en"/>
-                            </StackPanel>
+                        <!-- System privilege block -->
+                        <Grid VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Ellipse x:Name="PrivilegeDot" Grid.Column="0" Width="7" Height="7" Fill="{StaticResource SlateBrush}" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="PrivilegeText" Grid.Column="1" Text="{DynamicResource FooterNormalMode}" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
                         </Grid>
-                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                            <Ellipse x:Name="PrivilegeDot" Width="7" Height="7" Fill="{StaticResource SlateBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="PrivilegeText" Text="{DynamicResource FooterNormalMode}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
-                        </StackPanel>
                         <Button x:Name="ElevateBtn"
                                 Content="{DynamicResource FooterElevate}"
                                 Style="{StaticResource SecondaryButton}"
@@ -150,6 +148,23 @@
                                 Padding="8,5"
                                 FontSize="11.5"
                                 Click="ElevateBtn_Click"/>
+
+                        <Separator Margin="0,10,0,8"/>
+
+                        <!-- Portable mode & Language switcher (dedicated non-overlapping row) -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{DynamicResource FooterPortable}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                            <Border Grid.Column="1" Background="{StaticResource BgWindowBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="2">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="LangRuBtn" Content="RU" GroupName="LangSwitch" Style="{StaticResource MiniSegmentButton}" IsChecked="True" Checked="Lang_Checked" Tag="ru"/>
+                                    <RadioButton x:Name="LangEnBtn" Content="EN" GroupName="LangSwitch" Style="{StaticResource MiniSegmentButton}" Margin="2,0,0,0" Checked="Lang_Checked" Tag="en"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
                     </StackPanel>
                 </Border>
             </Grid>
@@ -173,8 +188,12 @@
                     Padding="18,9"
                     Visibility="Collapsed">
                 <Grid>
-                    <TextBlock x:Name="ToastText" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
-                    <Button Content="{DynamicResource ToastClose}" HorizontalAlignment="Right" Style="{StaticResource GhostButton}" Padding="6,2" FontSize="11.5" Click="ToastClose_Click"/>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="ToastText" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <Button Grid.Column="1" Content="{DynamicResource ToastClose}" Style="{StaticResource GhostButton}" Padding="6,2" FontSize="11.5" Click="ToastClose_Click"/>
                 </Grid>
             </Border>
         </Grid>

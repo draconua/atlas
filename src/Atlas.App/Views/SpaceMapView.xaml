@@ -12,60 +12,49 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <Grid Grid.Row="0" Margin="0,0,0,12">
-            <StackPanel>
+        <!-- Header (explicit columns — never overlaps at narrow widths) -->
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0">
                 <TextBlock Text="{DynamicResource NavSpaceMap}" FontSize="22" FontWeight="SemiBold"/>
                 <TextBlock x:Name="HeaderSummaryText" Text="Анализ занятого места"
-                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" Typography.NumeralAlignment="Tabular"/>
+                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <ToggleButton x:Name="TopListToggle" Content="Топ-20" Padding="10,6" Margin="0,0,8,0"
-                              Cursor="Hand" Checked="TopListToggle_Changed" Unchecked="TopListToggle_Changed">
-                    <ToggleButton.Template>
-                        <ControlTemplate TargetType="ToggleButton">
-                            <Border x:Name="Bd" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
-                                <TextBlock x:Name="Txt" Text="{TemplateBinding Content}" FontSize="12.5" Foreground="{StaticResource TextPrimaryBrush}"/>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}"/>
-                                </Trigger>
-                                <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgSelectedBrush}"/>
-                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </ToggleButton.Template>
-                </ToggleButton>
-                <ComboBox x:Name="DriveCombo" Width="210" Margin="0,0,8,0" DisplayMemberPath="Display" SelectionChanged="DriveCombo_SelectionChanged"/>
-                <Button Content="Папка..." Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="PickFolder_Click"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <ToggleButton x:Name="TopListToggle" Content="Топ-20" Style="{StaticResource CompactToggleButton}" Margin="0,0,8,0" Checked="TopListToggle_Changed" Unchecked="TopListToggle_Changed"/>
                 <Button x:Name="StopBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="Stop_Click"/>
                 <Button x:Name="ScanBtn" Content="Обновить" Style="{StaticResource PrimaryButton}" Click="Scan_Click"/>
             </StackPanel>
         </Grid>
 
-        <!-- Breadcrumbs & Filter -->
-        <Grid Grid.Row="1" Margin="0,0,0,8">
+        <!-- Location, Navigation & Filter Bar -->
+        <Grid Grid.Row="1" Margin="0,0,0,8" Height="32">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="195"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="210"/>
+                <ColumnDefinition Width="180"/>
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,8,0">
-                <Button x:Name="BackBtn" Content="←" ToolTip="Назад" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,0,5,0" IsEnabled="False" Click="Back_Click"/>
-                <Button x:Name="UpBtn" Content="↑" ToolTip="На уровень выше (Backspace)" Style="{StaticResource SecondaryButton}" Padding="10,5" IsEnabled="False" Click="Up_Click"/>
+                <Button x:Name="BackBtn" Content="←" ToolTip="Назад" Style="{StaticResource SecondaryButton}" Padding="10,0" Margin="0,0,5,0" IsEnabled="False" Click="Back_Click"/>
+                <Button x:Name="UpBtn" Content="↑" ToolTip="На уровень выше (Backspace)" Style="{StaticResource SecondaryButton}" Padding="10,0" IsEnabled="False" Click="Up_Click"/>
             </StackPanel>
 
-            <Border Grid.Column="1" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8,4" Margin="0,0,8,0">
+            <ComboBox x:Name="DriveCombo" Grid.Column="1" Margin="0,0,6,0" DisplayMemberPath="Display" SelectionChanged="DriveCombo_SelectionChanged"/>
+            <Button Grid.Column="2" Content="Папка..." Style="{StaticResource SecondaryButton}" Padding="12,0" Margin="0,0,8,0" Click="PickFolder_Click"/>
+
+            <Border Grid.Column="3" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="8,0" Margin="0,0,8,0">
                 <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                     <StackPanel x:Name="BreadcrumbPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
                 </ScrollViewer>
             </Border>
 
-            <TextBox x:Name="FilterBox" Grid.Column="2" Tag="Фильтр по имени..." TextChanged="FilterBox_TextChanged"/>
+            <TextBox x:Name="FilterBox" Grid.Column="4" Padding="9,0" VerticalContentAlignment="Center" Tag="Фильтр по имени..." TextChanged="FilterBox_TextChanged"/>
         </Grid>
 
         <!-- Live Progress Strip -->

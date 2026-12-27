@@ -11,25 +11,38 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,12">
-            <StackPanel>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0">
                 <TextBlock Text="{DynamicResource NavDrivers}" FontSize="22" FontWeight="SemiBold"/>
                 <TextBlock x:Name="SubtitleText" Text="Проверка устройств..."
-                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button Content="Установить .inf" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="InstallInf_Click"/>
-                <Button Content="Копия" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="ExportDrivers_Click"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="StopBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="Stop_Click"/>
                 <Button x:Name="RefreshBtn" Content="Обновить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="Refresh_Click"/>
                 <Button x:Name="FixAllBtn" Content="Установить драйверы" Style="{StaticResource PrimaryButton}" Visibility="Collapsed" Click="FixAll_Click"/>
             </StackPanel>
         </Grid>
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
-            <RadioButton x:Name="TabProblems" Content="Проблемные" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" IsChecked="True" Checked="Tab_Changed" Tag="Problems"/>
-            <RadioButton x:Name="TabAll" Content="Все устройства" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" Checked="Tab_Changed" Tag="All"/>
-            <RadioButton x:Name="TabUpdates" Content="Обновления" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" Checked="Tab_Changed" Tag="Updates"/>
-        </StackPanel>
+        <!-- Sub-tabs + Driver tools grouped separately from header -->
+        <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                <RadioButton x:Name="TabProblems" Content="Проблемные" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" IsChecked="True" Checked="Tab_Changed" Tag="Problems"/>
+                <RadioButton x:Name="TabAll" Content="Все устройства" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" Checked="Tab_Changed" Tag="All"/>
+                <RadioButton x:Name="TabUpdates" Content="Обновления" Style="{StaticResource SubTabButton}" GroupName="DrvTabs" Checked="Tab_Changed" Tag="Updates"/>
+            </WrapPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="Установить .inf" Style="{StaticResource SecondaryButton}" Padding="10,5" FontSize="12" Margin="0,0,6,0" Click="InstallInf_Click"/>
+                <Button Content="Копия драйверов" Style="{StaticResource SecondaryButton}" Padding="10,5" FontSize="12" Click="ExportDrivers_Click"/>
+            </StackPanel>
+        </Grid>
 
         <Border x:Name="StatusBanner" Grid.Row="2" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,0,0,8" Visibility="Collapsed">
             <StackPanel>

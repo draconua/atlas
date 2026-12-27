@@ -10,12 +10,16 @@
 
         <!-- Header -->
         <Grid Grid.Row="0" Margin="0,0,0,18">
-            <StackPanel>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0">
                 <TextBlock Text="{DynamicResource NavOverview}" FontSize="24" FontWeight="SemiBold"/>
                 <TextBlock Text="Диски, сводка и последние действия"
-                           Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,0"/>
+                           Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="CancelSmartBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="CancelSmart_Click"/>
                 <Button x:Name="SmartScanBtn" Content="Умная проверка" Style="{StaticResource PrimaryButton}" Click="SmartScan_Click"/>
             </StackPanel>
@@ -25,8 +29,12 @@
         <Border x:Name="SmartPanel" Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,16" Visibility="Collapsed">
             <StackPanel>
                 <Grid>
-                    <TextBlock x:Name="SmartTitle" Text="Идёт проверка..." FontSize="14.5" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="SmartStatus" HorizontalAlignment="Right" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12"/>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="SmartTitle" Grid.Column="0" Text="Идёт проверка..." FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
+                    <TextBlock x:Name="SmartStatus" Grid.Column="1" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12"/>
                 </Grid>
                 <ProgressBar x:Name="SmartProgress" IsIndeterminate="True" Margin="0,10,0,0"/>
                 <WrapPanel x:Name="SmartResultsPanel" Margin="0,12,0,0" Visibility="Collapsed"/>
@@ -66,7 +74,7 @@
                         <StackPanel>
                             <TextBlock Text="Копии настроек" FontSize="12" Foreground="{StaticResource TextMutedBrush}"/>
                             <TextBlock x:Name="StatBackups" Text="0" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,2" Typography.NumeralAlignment="Tabular"/>
-                            <TextBlock Text="перед удалением программ" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <TextBlock Text="перед удалением" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource CardBorder}" Margin="10,0,0,0" Cursor="Hand" MouseLeftButtonDown="Card_RecycleBin">
