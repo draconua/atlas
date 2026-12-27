@@ -42,6 +42,7 @@ public partial class ProgramsView : UserControl
     private List<ProgramRowVm> _allPrograms = [];
     private InstalledProgram? _selected;
     private bool _selectedIsUninstalled;
+    private bool _isOrphanScanCard;
     private List<LeftoverItem> _leftovers = [];
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _sizeCts;
@@ -405,6 +406,7 @@ public partial class ProgramsView : UserControl
 
         _selected = p;
         _selectedIsUninstalled = isRecentlyUninstalled;
+        _isOrphanScanCard = false;
         _leftovers = [];
         LeftoversList.ItemsSource = null;
         LeftoversList.Visibility = Visibility.Collapsed;
@@ -414,6 +416,7 @@ public partial class ProgramsView : UserControl
         LeftoversHeader.Text = "Остатки";
         SelectAllLeftoversBtn.Visibility = Visibility.Collapsed;
         ClearLeftoversBtn.Visibility = Visibility.Collapsed;
+        DeleteAllLeftoversBtn.Visibility = Visibility.Collapsed;
         UpdateLeftoverButtons();
 
         EmptyCardHint.Visibility = Visibility.Collapsed;
@@ -449,6 +452,8 @@ public partial class ProgramsView : UserControl
 
         UninstallBtn.Visibility = isRecentlyUninstalled ? Visibility.Collapsed : Visibility.Visible;
         UninstallBtn.IsEnabled = p.Source == ProgramSource.Store || !string.IsNullOrWhiteSpace(p.UninstallCommand);
+        UninstallAllBtn.Visibility = isRecentlyUninstalled ? Visibility.Collapsed : Visibility.Visible;
+        UninstallAllBtn.IsEnabled = UninstallBtn.IsEnabled;
         BackupBtn.Visibility = isRecentlyUninstalled ? Visibility.Collapsed : Visibility.Visible;
         RemoveGhostBtn.Visibility = !isRecentlyUninstalled && p.IsGhost ? Visibility.Visible : Visibility.Collapsed;
         ShowOnMapBtn.IsEnabled = !string.IsNullOrWhiteSpace(p.InstallLocation) && Directory.Exists(p.InstallLocation);
@@ -458,15 +463,22 @@ public partial class ProgramsView : UserControl
     private async void Uninstall_Click(object sender, RoutedEventArgs e)
     {
         if (_selected is null) return;
-        await RunUninstallForProgram(_selected);
+        await RunUninstallForProgram(_selected, removeAllLeftovers: false);
     }
 
-    private async Task RunUninstallForProgram(InstalledProgram target)
+    private async void UninstallAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null) return;
+        await RunUninstallForProgram(_selected, removeAllLeftovers: true);
+    }
+
+    private async Task RunUninstallForProgram(InstalledProgram target, bool removeAllLeftovers = false)
     {
         if (_isUninstalling) return;
         _isUninstalling = true;
         int startGen = _selectionGeneration;
         UninstallBtn.IsEnabled = false;
+        UninstallAllBtn.IsEnabled = false;
         try
         {
             _main.ShowToast($"Удаление «{target.Name}»...");
@@ -486,12 +498,28 @@ public partial class ProgramsView : UserControl
                 if (_selectionGeneration == startGen)
                 {
                     ShowProgramCard(target, isRecentlyUninstalled: true);
+                    int scanGen = _selectionGeneration;
                     await ScanLeftoversInternalAsync(target);
+
+                    if (removeAllLeftovers && _selectionGeneration == scanGen)
+                    {
+                        if (_leftovers.Count == 0)
+                        {
+                            _main.ShowToast($"«{target.Name}» удалена — остатков не найдено.");
+                        }
+                        else
+                        {
+                            await ConfirmAndDeleteAllLeftoversAsync(target.Name);
+                        }
+                    }
                 }
             }
             else if (_selectionGeneration == startGen)
             {
                 UninstallBtn.IsEnabled = true;
+                UninstallAllBtn.IsEnabled = true;
+                if (removeAllLeftovers)
+                    _main.ShowToast($"«{target.Name}» всё ещё установлена — остатки не тронуты.");
             }
         }
         finally
@@ -584,6 +612,7 @@ public partial class ProgramsView : UserControl
         );
 
         ShowProgramCard(orphanCard, isRecentlyUninstalled: true);
+        _isOrphanScanCard = true;
         int gen = _selectionGeneration;
         UninstalledBanner.Visibility = Visibility.Collapsed;
         ActionButtonsPanel.Visibility = Visibility.Collapsed;
@@ -717,6 +746,7 @@ public partial class ProgramsView : UserControl
             LeftoversHeader.Text = "Остатки (0)";
             SelectAllLeftoversBtn.Visibility = Visibility.Collapsed;
             ClearLeftoversBtn.Visibility = Visibility.Collapsed;
+            DeleteAllLeftoversBtn.Visibility = Visibility.Collapsed;
         }
         else
         {
@@ -725,6 +755,7 @@ public partial class ProgramsView : UserControl
             LeftoversList.Visibility = Visibility.Visible;
             SelectAllLeftoversBtn.Visibility = Visibility.Visible;
             ClearLeftoversBtn.Visibility = Visibility.Visible;
+            DeleteAllLeftoversBtn.Visibility = _selectedIsUninstalled && !_isOrphanScanCard ? Visibility.Visible : Visibility.Collapsed;
             var total = found.Where(f => !f.IsRegistryKey).Sum(f => f.SizeBytes);
             LeftoversHeader.Text = $"Найдено: {found.Count} ({PortablePaths.FormatBytes(total)})";
         }
@@ -799,11 +830,58 @@ public partial class ProgramsView : UserControl
         await ProcessSelectedLeftoversAsync(permanent: true);
     }
 
+    private async void DeleteAllLeftovers_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null || _leftovers.Count == 0 || !_selectedIsUninstalled || _isOrphanScanCard) return;
+        await ConfirmAndDeleteAllLeftoversAsync(_selected.Name);
+    }
+
+    private async Task ConfirmAndDeleteAllLeftoversAsync(string programName)
+    {
+        if (_leftovers.Count == 0 || !_selectedIsUninstalled || _isOrphanScanCard) return;
+
+        // Snapshot list & card generation BEFORE opening confirmation dialog
+        var snapshot = _leftovers.ToList();
+        int gen = _selectionGeneration;
+
+        if (snapshot.Any(s => s.IsMachineRegistry) && !Win32Interop.IsElevated())
+        {
+            _main.PromptAndRelaunchAsAdmin("Среди остатков есть системные разделы реестра.");
+            return;
+        }
+
+        long totalSize = snapshot.Where(l => !l.IsRegistryKey).Sum(l => l.SizeBytes);
+        var fullList = string.Join("\n", snapshot.Select(l => $"• {l.DisplayName} ({l.SizeFormatted}) — {l.Path}"));
+
+        if (!ConfirmDialog.Ask(
+                _main,
+                $"Удалить все остатки «{programName}»?",
+                $"Будут удалены навсегда все элементы ниже (включая не отмеченные галочкой): {snapshot.Count} ({PortablePaths.FormatBytes(totalSize)}).\n\n{fullList}",
+                "Удалить всё",
+                isDanger: true))
+        {
+            return;
+        }
+
+        if (gen != _selectionGeneration)
+        {
+            _main.ShowToast("Список изменился — подтвердите удаление заново.");
+            return;
+        }
+
+        await ProcessLeftoverBatchAsync(snapshot, permanent: true);
+    }
+
     private async Task ProcessSelectedLeftoversAsync(bool permanent)
     {
         var selected = _leftovers.Where(l => l.IsSelected).ToList();
+        await ProcessLeftoverBatchAsync(selected, permanent);
+    }
+
+    private async Task ProcessLeftoverBatchAsync(List<LeftoverItem> batch, bool permanent)
+    {
         int ok = 0, fail = 0;
-        foreach (var item in selected)
+        foreach (var item in batch)
         {
             var res = await _main.Services.Programs.RemoveLeftoverAsync(item, permanent);
             if (!res.Success && !item.IsRegistryKey && await _main.TryUnlockPathAsync(item.Path))
@@ -835,6 +913,7 @@ public partial class ProgramsView : UserControl
             LeftoversHeader.Text = "Остатки (0)";
             SelectAllLeftoversBtn.Visibility = Visibility.Collapsed;
             ClearLeftoversBtn.Visibility = Visibility.Collapsed;
+            DeleteAllLeftoversBtn.Visibility = Visibility.Collapsed;
             if (_selectedIsUninstalled && _selected is not null)
             {
                 _main.Services.RecentlyUninstalled.Remove(_selected.Id);
@@ -897,10 +976,21 @@ public partial class ProgramsView : UserControl
 
     private async void MenuUninstall_Click(object sender, RoutedEventArgs e)
     {
+        if (_isUninstalling) return;
         if (sender is MenuItem mi && mi.Tag is ProgramRowVm vm && !vm.IsRecentlyUninstalled)
         {
             ShowProgramCard(vm.Program, false);
-            await RunUninstallForProgram(vm.Program);
+            await RunUninstallForProgram(vm.Program, removeAllLeftovers: false);
+        }
+    }
+
+    private async void MenuUninstallAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUninstalling) return;
+        if (sender is MenuItem mi && mi.Tag is ProgramRowVm vm && !vm.IsRecentlyUninstalled)
+        {
+            ShowProgramCard(vm.Program, false);
+            await RunUninstallForProgram(vm.Program, removeAllLeftovers: true);
         }
     }
 

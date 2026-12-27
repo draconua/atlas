@@ -124,6 +124,7 @@
                                             <MenuItem Header="Скопировать путь" Click="MenuCopyProgramPath_Click" Tag="{Binding}"/>
                                             <Separator/>
                                             <MenuItem Header="Удалить штатно" Click="MenuUninstall_Click" Tag="{Binding}"/>
+                                            <MenuItem Header="Удалить всё (с остатками)" Click="MenuUninstallAll_Click" Tag="{Binding}"/>
                                         </ContextMenu>
                                     </Grid.ContextMenu>
                                     <Grid.ColumnDefinitions>
@@ -247,6 +248,7 @@
                         <!-- Action Buttons -->
                         <WrapPanel x:Name="ActionButtonsPanel" Grid.Row="3" Margin="0,0,0,10">
                             <Button x:Name="UninstallBtn" Content="Удалить штатно" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Click="Uninstall_Click"/>
+                            <Button x:Name="UninstallAllBtn" Content="Удалить всё" Style="{StaticResource DangerButton}" Margin="0,0,8,8" Click="UninstallAll_Click"/>
                             <Button x:Name="RemoveGhostBtn" Content="Убрать запись" Style="{StaticResource DangerButton}" Margin="0,0,8,8" Visibility="Collapsed" Click="RemoveGhost_Click"/>
                             <Button x:Name="BackupBtn" Content="Копия настроек" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="Backup_Click"/>
                             <Button x:Name="ScanLeftoversBtn" Content="Найти остатки" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="ScanLeftovers_Click"/>
@@ -330,6 +332,7 @@
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Button x:Name="LeftoverQuarantineBtn" Content="В карантин" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" IsEnabled="False" Click="LeftoverQuarantine_Click"/>
                                 <Button x:Name="LeftoverDeleteBtn" Content="Удалить выбранные" Style="{StaticResource DangerButton}" IsEnabled="False" Click="LeftoverDelete_Click"/>
+                                <Button x:Name="DeleteAllLeftoversBtn" Content="Удалить всё" Style="{StaticResource DangerButton}" Margin="6,0,0,0" Visibility="Collapsed" Click="DeleteAllLeftovers_Click"/>
                             </StackPanel>
                         </Grid>
                     </Grid>

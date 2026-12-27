@@ -10,7 +10,9 @@
     <Border Margin="22">
         <StackPanel>
             <TextBlock x:Name="TitleText" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" TextWrapping="Wrap"/>
-            <TextBlock x:Name="BodyText" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,18"/>
+            <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" Margin="0,0,0,18">
+                <TextBlock x:Name="BodyText" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="20"/>
+            </ScrollViewer>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="CancelBtn" Content="Отмена" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="Cancel_Click" IsCancel="True"/>
                 <Button x:Name="ConfirmBtn" Content="Подтвердить" Style="{StaticResource PrimaryButton}" Click="Confirm_Click" IsDefault="True"/>
