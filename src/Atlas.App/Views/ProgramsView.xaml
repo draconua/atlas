@@ -7,16 +7,38 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Header -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <StackPanel>
-                <TextBlock Text="Программы" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock Text="{DynamicResource NavPrograms}" FontSize="22" FontWeight="SemiBold"/>
                 <TextBlock x:Name="SubtitleText" Text="Загрузка..."
                            FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" Typography.NumeralAlignment="Tabular"/>
             </StackPanel>
-            <Button x:Name="RefreshBtn" Content="Обновить" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="Refresh_Click"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <ToggleButton x:Name="BatchModeToggle" Content="Несколько" Padding="10,6" Margin="0,0,8,0"
+                              Cursor="Hand" Checked="BatchMode_Changed" Unchecked="BatchMode_Changed">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border x:Name="Bd" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                <TextBlock Text="{TemplateBinding Content}" FontSize="12.5" Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgSelectedBrush}"/>
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </ToggleButton.Template>
+                </ToggleButton>
+                <Button x:Name="RefreshBtn" Content="Обновить" Style="{StaticResource SecondaryButton}" Click="Refresh_Click"/>
+            </StackPanel>
         </Grid>
 
         <!-- Toolbar -->
@@ -44,7 +66,7 @@
             </ComboBox>
         </Grid>
 
-        <!-- Quick Manual Leftover Search Bar (shown on "Остатки" tab) -->
+        <!-- Manual Leftover Search & Auto Orphan Finder Bar (shown on "Остатки" tab) -->
         <Border x:Name="ManualLeftoverBar"
                 Grid.Row="2"
                 Background="{StaticResource BgSurfaceBrush}"
@@ -58,13 +80,15 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="ManualLeftoverBox"
                          Grid.Column="0"
                          Margin="0,0,8,0"
                          Tag="Название уже удалённой программы..."
                          KeyDown="ManualLeftoverBox_KeyDown"/>
-                <Button Grid.Column="1" Content="Найти остатки" Style="{StaticResource PrimaryButton}" Click="ManualLeftoverSearch_Click"/>
+                <Button Grid.Column="1" Content="Найти остатки" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="ManualLeftoverSearch_Click"/>
+                <Button x:Name="FindOrphansBtn" Grid.Column="2" Content="Найти забытые папки" Style="{StaticResource SecondaryButton}" Click="FindOrphans_Click"/>
             </Grid>
         </Border>
 
@@ -90,14 +114,27 @@
                              SelectionChanged="ProgramList_SelectionChanged">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Grid>
+                                <Grid Background="Transparent">
+                                    <Grid.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Открыть папку" Click="MenuOpenProgramFolder_Click" Tag="{Binding}"/>
+                                            <MenuItem Header="На карте пространства" Click="MenuShowOnMap_Click" Tag="{Binding}"/>
+                                            <MenuItem Header="Найти остатки" Click="MenuScanLeftovers_Click" Tag="{Binding}"/>
+                                            <MenuItem Header="Копия настроек" Click="MenuBackup_Click" Tag="{Binding}"/>
+                                            <MenuItem Header="Скопировать путь" Click="MenuCopyProgramPath_Click" Tag="{Binding}"/>
+                                            <Separator/>
+                                            <MenuItem Header="Удалить штатно" Click="MenuUninstall_Click" Tag="{Binding}"/>
+                                        </ContextMenu>
+                                    </Grid.ContextMenu>
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="28"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Image Grid.Column="0" Source="{Binding Icon}" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsBatchSelected, Mode=TwoWay}" Visibility="{Binding BatchCheckVisibility}" VerticalAlignment="Center" Margin="0,0,8,0" Click="BatchCheck_Click"/>
+                                    <Image Grid.Column="1" Source="{Binding Icon}" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
                                             <Border Background="#2E3640" CornerRadius="3" Padding="5,1" Margin="6,0,0,0" Visibility="{Binding StoreBadgeVisibility}">
@@ -112,7 +149,7 @@
                                         </StackPanel>
                                         <TextBlock Text="{Binding Subtitle}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                    <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0" Typography.NumeralAlignment="Tabular"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding SizeText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0" Typography.NumeralAlignment="Tabular"/>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -208,7 +245,7 @@
                         </Border>
 
                         <!-- Action Buttons -->
-                        <WrapPanel Grid.Row="3" Margin="0,0,0,10">
+                        <WrapPanel x:Name="ActionButtonsPanel" Grid.Row="3" Margin="0,0,0,10">
                             <Button x:Name="UninstallBtn" Content="Удалить штатно" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8" Click="Uninstall_Click"/>
                             <Button x:Name="RemoveGhostBtn" Content="Убрать запись" Style="{StaticResource DangerButton}" Margin="0,0,8,8" Visibility="Collapsed" Click="RemoveGhost_Click"/>
                             <Button x:Name="BackupBtn" Content="Копия настроек" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8" Click="Backup_Click"/>
@@ -217,7 +254,7 @@
                             <Button x:Name="OpenFolderBtn" Content="Папка" Style="{StaticResource GhostButton}" Margin="0,0,8,8" Click="OpenFolder_Click"/>
                         </WrapPanel>
 
-                        <!-- Leftovers List -->
+                        <!-- Leftovers / Orphaned Folders List -->
                         <Grid Grid.Row="4" MinHeight="0">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
@@ -257,7 +294,13 @@
                                         </ListBox.ItemContainerStyle>
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
-                                                <Grid>
+                                                <Grid Background="Transparent">
+                                                    <Grid.ContextMenu>
+                                                        <ContextMenu>
+                                                            <MenuItem Header="Открыть в Проводнике" Click="MenuOpenLeftoverPath_Click" Tag="{Binding Path}"/>
+                                                            <MenuItem Header="Скопировать путь" Click="MenuCopyLeftoverPath_Click" Tag="{Binding Path}"/>
+                                                        </ContextMenu>
+                                                    </Grid.ContextMenu>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
                                                         <ColumnDefinition Width="*"/>
@@ -293,5 +336,24 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <!-- Batch Uninstall Bar -->
+        <Border x:Name="BatchBar"
+                Grid.Row="4"
+                Margin="0,10,0,0"
+                Background="{StaticResource BgSurfaceBrush}"
+                BorderBrush="{StaticResource AccentBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="14,9"
+                Visibility="Collapsed">
+            <Grid>
+                <TextBlock x:Name="BatchSummaryText" Text="Выбрано для удаления: 0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Снять выбор" Style="{StaticResource GhostButton}" Margin="0,0,8,0" Click="BatchClear_Click"/>
+                    <Button x:Name="BatchUninstallBtn" Content="Удалить по очереди" Style="{StaticResource PrimaryButton}" IsEnabled="False" Click="BatchUninstall_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </UserControl>

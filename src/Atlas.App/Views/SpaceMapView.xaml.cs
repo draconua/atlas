@@ -16,6 +16,8 @@ public sealed record DriveComboItem(string Path, string Display)
     public override string ToString() => Display;
 }
 
+public sealed record TopEntryVm(TreemapNode Node, string Name, string SizeFormatted, string ShareText);
+
 public partial class SpaceMapView : UserControl
 {
     private readonly MainWindow _main;
@@ -33,6 +35,8 @@ public partial class SpaceMapView : UserControl
         InitializeComponent();
 
         LoadDrives();
+        TopListToggle.IsChecked = _main.Services.Settings.Current.ShowSpaceMapTopList;
+        ApplyTopPanelVisibility(TopListToggle.IsChecked == true);
         Loaded += SpaceMapView_Loaded;
 
         MapControl.DrillDownRequested += (_, node) => DrillInto(node);
@@ -76,6 +80,67 @@ public partial class SpaceMapView : UserControl
         {
             _suppressDriveAutoScan = false;
         }
+    }
+
+    private void TopListToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        bool show = TopListToggle.IsChecked == true;
+        ApplyTopPanelVisibility(show);
+        if (IsLoaded)
+            _main.Services.Settings.Update(s => s with { ShowSpaceMapTopList = show });
+    }
+
+    private void ApplyTopPanelVisibility(bool show)
+    {
+        if (show)
+        {
+            TopGapCol.Width = new GridLength(10);
+            TopPanelCol.Width = new GridLength(270);
+            TopListPanel.Visibility = Visibility.Visible;
+            RefreshTopList(MapControl.RootNode);
+        }
+        else
+        {
+            TopGapCol.Width = new GridLength(0);
+            TopPanelCol.Width = new GridLength(0);
+            TopListPanel.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RefreshTopList(TreemapNode? root)
+    {
+        if (TopListPanel.Visibility != Visibility.Visible || root is null)
+        {
+            TopListBox.ItemsSource = null;
+            return;
+        }
+
+        long total = Math.Max(1, root.SizeBytes);
+        var top = root.Children
+            .Where(c => c.SizeBytes > 0)
+            .OrderByDescending(c => c.SizeBytes)
+            .Take(20)
+            .Select(c =>
+            {
+                double pct = c.SizeBytes * 100.0 / total;
+                var kind = c.IsDirectory ? "Папка" : TreemapNode.CategoryLabel(c.Category);
+                return new TopEntryVm(c, c.Name, PortablePaths.FormatBytes(c.SizeBytes), $"{kind} · {pct:0.#}%");
+            })
+            .ToList();
+
+        TopListBox.ItemsSource = top;
+    }
+
+    private void TopListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TopListBox.SelectedItem is TopEntryVm vm)
+            MapControl.SelectedNode = vm.Node;
+    }
+
+    private void TopListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (TopListBox.SelectedItem is TopEntryVm vm && (vm.Node.IsDirectory || vm.Node.IsSyntheticOther))
+            DrillInto(vm.Node);
     }
 
     private void DriveCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -152,6 +217,7 @@ public partial class SpaceMapView : UserControl
             {
                 MapControl.RootNode = p.RootSnapshot;
                 UpdateBreadcrumbs(p.RootSnapshot);
+                RefreshTopList(p.RootSnapshot);
             }
         });
 
@@ -165,6 +231,7 @@ public partial class SpaceMapView : UserControl
             _currentViewNode = fullTree;
             MapControl.RootNode = fullTree;
             UpdateBreadcrumbs(fullTree);
+            RefreshTopList(fullTree);
             ScanProgressBar.Visibility = Visibility.Collapsed;
             UpdateNavButtons();
         }
@@ -199,6 +266,7 @@ public partial class SpaceMapView : UserControl
         MapControl.RootNode = node;
         MapControl.SelectedNode = null;
         UpdateBreadcrumbs(node);
+        RefreshTopList(node);
         UpdateNavButtons();
     }
 
@@ -209,6 +277,7 @@ public partial class SpaceMapView : UserControl
         MapControl.RootNode = _currentViewNode;
         MapControl.SelectedNode = null;
         UpdateBreadcrumbs(_currentViewNode);
+        RefreshTopList(_currentViewNode);
         UpdateNavButtons();
     }
 
@@ -221,6 +290,7 @@ public partial class SpaceMapView : UserControl
             MapControl.RootNode = _currentViewNode;
             MapControl.SelectedNode = null;
             UpdateBreadcrumbs(_currentViewNode);
+            RefreshTopList(_currentViewNode);
             UpdateNavButtons();
         }
         else if (_scannedRoot is not null && !ReferenceEquals(_currentViewNode, _scannedRoot))
@@ -229,6 +299,7 @@ public partial class SpaceMapView : UserControl
             _currentViewNode = _scannedRoot;
             MapControl.RootNode = _scannedRoot;
             UpdateBreadcrumbs(_scannedRoot);
+            RefreshTopList(_scannedRoot);
             UpdateNavButtons();
         }
     }
@@ -283,6 +354,7 @@ public partial class SpaceMapView : UserControl
                     _currentViewNode = item;
                     MapControl.RootNode = item;
                     UpdateBreadcrumbs(item);
+                    RefreshTopList(item);
                     UpdateNavButtons();
                 }
             };
@@ -314,7 +386,10 @@ public partial class SpaceMapView : UserControl
             return;
         }
 
-        SelectedNameText.Text = $"{node.Name}  ·  {PortablePaths.FormatBytes(node.SizeBytes)}";
+        double total = Math.Max(1, MapControl.RootNode?.SizeBytes ?? node.SizeBytes);
+        double pct = node.SizeBytes * 100.0 / total;
+        var datePart = node.LastModified.Year >= 1980 ? $"  ·  {node.LastModified:dd.MM.yyyy}" : "";
+        SelectedNameText.Text = $"{node.Name}  ·  {PortablePaths.FormatBytes(node.SizeBytes)} ({pct:0.#}%){datePart}";
         SelectedMetaText.Visibility = Visibility.Visible;
         SelectedMetaText.Text = node.IsSyntheticOther
             ? "Сгруппированные мелкие файлы"
@@ -359,12 +434,21 @@ public partial class SpaceMapView : UserControl
             "Перемещено с карты пространства",
             node.Name);
 
+        if (!res.Success && await _main.TryUnlockPathAsync(node.FullPath))
+        {
+            res = await _main.Services.Quarantine.MoveToQuarantineAsync(
+                node.FullPath,
+                "Перемещено с карты пространства",
+                node.Name);
+        }
+
         _main.ShowToast(res.Message);
         if (res.Success)
         {
             TreemapService.PruneDeletedPath(_scannedRoot, node.FullPath);
             MapControl.SelectedNode = null;
             MapControl.RefreshLayout();
+            RefreshTopList(_currentViewNode);
             _main.RefreshQuarantineBadge();
         }
     }
@@ -393,7 +477,7 @@ public partial class SpaceMapView : UserControl
         var size = node.SizeBytes;
         var name = node.Name;
 
-        bool ok = await Task.Run(() =>
+        async Task<bool> TryDelete() => await Task.Run(() =>
         {
             try
             {
@@ -404,12 +488,17 @@ public partial class SpaceMapView : UserControl
             catch { return false; }
         });
 
+        bool ok = await TryDelete();
+        if (!ok && await _main.TryUnlockPathAsync(path))
+            ok = await TryDelete();
+
         if (ok)
         {
             _main.Services.Journal.Append("Карта пространства", "Удалено навсегда", $"{name} ({PortablePaths.FormatBytes(size)})", size, true, path);
             TreemapService.PruneDeletedPath(_scannedRoot, path);
             MapControl.SelectedNode = null;
             MapControl.RefreshLayout();
+            RefreshTopList(_currentViewNode);
             _main.ShowToast($"Удалено навсегда: {name}");
         }
         else

@@ -9,6 +9,7 @@ public sealed class AppServices : IDisposable
 {
     public PortablePaths Paths { get; }
     public InstanceLock Lock { get; }
+    public SettingsStore Settings { get; }
     public SafetyGuard Safety { get; }
     public JournalService Journal { get; }
     public QuarantineService Quarantine { get; }
@@ -24,6 +25,7 @@ public sealed class AppServices : IDisposable
     {
         Paths = new PortablePaths();
         Lock = new InstanceLock(Paths.LockFile);
+        Settings = new SettingsStore(Paths);
         Safety = new SafetyGuard(Paths);
         Journal = new JournalService(Paths);
         Quarantine = new QuarantineService(Paths, Safety, Journal);

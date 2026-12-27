@@ -2,6 +2,7 @@ using Atlas.Core.Native;
 using Atlas.Core.Storage;
 using Microsoft.Win32;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace Atlas.Core.Services;
 
@@ -24,6 +25,18 @@ public sealed class StartupItem
     public StartupSourceKind Source { get; init; }
     public bool IsEnabled { get; set; }
     public bool RequiresAdmin => Source is StartupSourceKind.HklmRun or StartupSourceKind.HklmRun32 or StartupSourceKind.CommonStartupFolder;
+}
+
+public sealed class ScheduledTaskItem
+{
+    public string TaskPath { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Folder { get; init; } = "";
+    public string Author { get; init; } = "";
+    public string Command { get; init; } = "";
+    public string ExecutablePath { get; init; } = "";
+    public string TriggerLabel { get; init; } = "";
+    public bool IsEnabled { get; set; }
 }
 
 /// <summary>
@@ -55,9 +68,10 @@ public sealed class StartupService
             using var hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
             using var hklm32 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32);
 
-            ReadRunKey(hkcu, RunPath, ApprovedRun, StartupSourceKind.HkcuRun, "Пользователь (реестр)", list, ct);
-            ReadRunKey(hklm64, RunPath, ApprovedRun, StartupSourceKind.HklmRun, "Система (реестр 64-бит)", list, ct);
-            ReadRunKey(hklm32, RunPath, ApprovedRun32, StartupSourceKind.HklmRun32, "Система (реестр 32-бит)", list, ct);
+            ReadRunKey(hkcu, RunPath, ApprovedRun, hkcu, StartupSourceKind.HkcuRun, "Пользователь (реестр)", list, ct);
+            ReadRunKey(hklm64, RunPath, ApprovedRun, hklm64, StartupSourceKind.HklmRun, "Система (реестр 64-бит)", list, ct);
+            // Windows stores StartupApproved\Run32 under the 64-bit HKLM view
+            ReadRunKey(hklm32, RunPath, ApprovedRun32, hklm64, StartupSourceKind.HklmRun32, "Система (реестр 32-бит)", list, ct);
 
             ReadStartupFolder(
                 Environment.GetFolderPath(Environment.SpecialFolder.Startup),
@@ -81,6 +95,7 @@ public sealed class StartupService
         RegistryKey hive,
         string runPath,
         string approvedPath,
+        RegistryKey approvedHive,
         StartupSourceKind kind,
         string label,
         List<StartupItem> list,
@@ -90,7 +105,7 @@ public sealed class StartupService
         {
             using var key = hive.OpenSubKey(runPath, writable: false);
             if (key is null) return;
-            var approvedStates = ReadApprovedStates(hive, approvedPath);
+            var approvedStates = ReadApprovedStates(approvedHive, approvedPath);
 
             foreach (var name in key.GetValueNames())
             {
@@ -184,7 +199,6 @@ public sealed class StartupService
             RegistryKey hive = item.Source switch
             {
                 StartupSourceKind.HkcuRun or StartupSourceKind.UserStartupFolder => RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default),
-                StartupSourceKind.HklmRun32 => RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32),
                 _ => RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)
             };
             using var hiveDispose = hive;
@@ -241,6 +255,246 @@ public sealed class StartupService
         catch (Exception ex)
         {
             return new OperationResult(false, $"Не удалось изменить автозагрузку: {ex.Message}");
+        }
+    }
+
+    public Task<List<ScheduledTaskItem>> LoadScheduledStartupTasksAsync(CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            var results = new List<ScheduledTaskItem>();
+            dynamic? service = null;
+            dynamic? root = null;
+            try
+            {
+                var serviceType = Type.GetTypeFromProgID("Schedule.Service");
+                if (serviceType is null) return results;
+
+                service = Activator.CreateInstance(serviceType);
+                if (service is null) return results;
+                service.Connect();
+
+                root = service.GetFolder(@"\");
+                WalkTaskFolder(root, results, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch { }
+            finally
+            {
+                ReleaseCom(root);
+                ReleaseCom(service);
+            }
+
+            return results
+                .OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+        }, ct);
+    }
+
+    private static void WalkTaskFolder(dynamic folder, List<ScheduledTaskItem> results, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        string folderPath = "";
+        try { folderPath = (string)folder.Path; } catch { return; }
+
+        // Skip built-in Windows/Office core OS task subtrees to keep the list focused on user/3rd-party startup
+        if (folderPath.StartsWith(@"\Microsoft\Windows", StringComparison.OrdinalIgnoreCase) ||
+            folderPath.StartsWith(@"\Microsoft\Office", StringComparison.OrdinalIgnoreCase) ||
+            folderPath.Equals(@"\Microsoft\XblGameSave", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        dynamic? tasks = null;
+        try
+        {
+            tasks = folder.GetTasks(1); // TASK_ENUM_HIDDEN = 1
+            int count = tasks.Count;
+            for (int i = 1; i <= count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                dynamic? task = null;
+                dynamic? def = null;
+                dynamic? regInfo = null;
+                dynamic? triggers = null;
+                dynamic? actions = null;
+                try
+                {
+                    task = tasks.Item(i);
+                    string name = (string)task.Name;
+                    string path = (string)task.Path;
+                    bool enabled = (bool)task.Enabled;
+
+                    def = task.Definition;
+                    string author = "";
+                    try
+                    {
+                        regInfo = def.RegistrationInfo;
+                        author = (string)(regInfo.Author ?? "");
+                    }
+                    catch { }
+
+                    // Collect trigger type
+                    string triggerLabel = "";
+                    triggers = def.Triggers;
+                    int trigCount = triggers.Count;
+                    for (int t = 1; t <= trigCount; t++)
+                    {
+                        dynamic? trig = null;
+                        try
+                        {
+                            trig = triggers.Item(t);
+                            int typeCode = (int)trig.Type;
+                            string? lbl = typeCode switch
+                            {
+                                9 => "При входе",
+                                8 => "При запуске системы",
+                                _ => null
+                            };
+                            if (lbl is not null) { triggerLabel = lbl; break; }
+                        }
+                        finally
+                        {
+                            ReleaseCom(trig);
+                        }
+                    }
+
+                    if (string.IsNullOrEmpty(triggerLabel))
+                        continue;
+
+                    // Collect ExecAction command
+                    string execPath = "";
+                    string args = "";
+                    actions = def.Actions;
+                    int actCount = actions.Count;
+                    for (int a = 1; a <= actCount; a++)
+                    {
+                        dynamic? act = null;
+                        try
+                        {
+                            act = actions.Item(a);
+                            if ((int)act.Type == 0) // TASK_ACTION_EXEC
+                            {
+                                execPath = Environment.ExpandEnvironmentVariables(((string)(act.Path ?? "")).Trim('"', ' '));
+                                args = ((string)(act.Arguments ?? "")).Trim();
+                                break;
+                            }
+                        }
+                        finally
+                        {
+                            ReleaseCom(act);
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(execPath))
+                        continue;
+
+                    var cmd = string.IsNullOrEmpty(args) ? execPath : $"\"{execPath}\" {args}";
+                    results.Add(new ScheduledTaskItem
+                    {
+                        TaskPath = path,
+                        Name = name,
+                        Folder = folderPath,
+                        Author = author,
+                        Command = cmd,
+                        ExecutablePath = execPath,
+                        TriggerLabel = triggerLabel,
+                        IsEnabled = enabled
+                    });
+                }
+                catch { }
+                finally
+                {
+                    ReleaseCom(actions);
+                    ReleaseCom(triggers);
+                    ReleaseCom(regInfo);
+                    ReleaseCom(def);
+                    ReleaseCom(task);
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            ReleaseCom(tasks);
+        }
+
+        dynamic? subFolders = null;
+        try
+        {
+            subFolders = folder.GetFolders(0);
+            int subCount = subFolders.Count;
+            for (int i = 1; i <= subCount; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                dynamic? sub = null;
+                try
+                {
+                    sub = subFolders.Item(i);
+                    WalkTaskFolder(sub, results, ct);
+                }
+                finally
+                {
+                    ReleaseCom(sub);
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            ReleaseCom(subFolders);
+        }
+    }
+
+    public OperationResult SetScheduledTaskEnabled(ScheduledTaskItem item, bool enabled)
+    {
+        dynamic? service = null;
+        dynamic? folder = null;
+        dynamic? task = null;
+        try
+        {
+            var serviceType = Type.GetTypeFromProgID("Schedule.Service");
+            if (serviceType is null)
+                return new OperationResult(false, "Планировщик задач Windows недоступен.");
+
+            service = Activator.CreateInstance(serviceType)!;
+            service.Connect();
+            folder = service.GetFolder(string.IsNullOrWhiteSpace(item.Folder) ? @"\" : item.Folder);
+            task = folder.GetTask(item.Name);
+            task.Enabled = enabled;
+            item.IsEnabled = enabled;
+
+            _journal.Append("Автозагрузка", enabled ? "Задача включена" : "Задача отключена", item.Name, 0, true, item.TaskPath);
+            return new OperationResult(true, enabled ? $"Задача «{item.Name}» включена." : $"Задача «{item.Name}» отключена.");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new OperationResult(false, "Для изменения этой задачи нужны права администратора.");
+        }
+        catch (COMException ex) when (ex.HResult == unchecked((int)0x80070005))
+        {
+            return new OperationResult(false, "Для изменения этой задачи нужны права администратора.");
+        }
+        catch (Exception ex)
+        {
+            return new OperationResult(false, $"Не удалось изменить задачу: {ex.Message}");
+        }
+        finally
+        {
+            ReleaseCom(task);
+            ReleaseCom(folder);
+            ReleaseCom(service);
+        }
+    }
+
+    private static void ReleaseCom(object? obj)
+    {
+        if (obj is not null && Marshal.IsComObject(obj))
+        {
+            try { Marshal.FinalReleaseComObject(obj); } catch { }
         }
     }
 }

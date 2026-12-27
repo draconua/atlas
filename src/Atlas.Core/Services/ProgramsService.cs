@@ -61,6 +61,20 @@ public sealed class LeftoverItem
     public string SizeFormatted => IsRegistryKey ? "Реестр" : PortablePaths.FormatBytes(SizeBytes);
 }
 
+public sealed class OrphanedFolderItem
+{
+    public string Path { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string LocationLabel { get; init; } = "";
+    public long SizeBytes { get; init; }
+    public DateTime LastModified { get; init; }
+    public int DaysUnused { get; init; }
+    public string Reason { get; init; } = "";
+    public bool IsSelected { get; set; }
+    public string SizeFormatted => PortablePaths.FormatBytes(SizeBytes);
+    public string DateFormatted => LastModified.Year >= 1980 ? LastModified.ToString("dd.MM.yyyy") : "";
+}
+
 public sealed class ProgramsService
 {
     private readonly SafetyGuard _safety;
@@ -518,6 +532,170 @@ public sealed class ProgramsService
             }
 
             return candidates.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }, ct);
+    }
+
+    private static readonly HashSet<string> OrphanIgnoreFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "microsoft", "windows", "packages", "temp", "programs", "connecteddevicesplatform",
+        "comms", "d3dscache", "diagnostics", "elevateddiagnostics", "fontcache", "identities",
+        "intel", "amd", "nvidia", "nvidia corporation", "realtek", "package cache", "peerdistrepub",
+        "publishers", "speech", "virtualstore", "winget", "dotnet", "nuget", "npm", "npm-cache",
+        "pip", "uv", "cargo", "rustup", "google", "mozilla", "bravesoftware", "crashdumps",
+        "squirreltemp", "start menu", "templates", "application data", "low", "history", "cache",
+        "logs", "atlas", "adobe", "apple computer", "cef", "clr_optimization", "common files",
+        "dxcache", "glcache", "gtk", "iconcache", "inetcache", "jetbrains", "localsettings",
+        "msocache", "node-gyp", "onedrive", "openssh", "pipenv", "pkgconfig", "powershell",
+        "python", "regid", "roaming", "scoop", "ssh", "symbols", "temporary internet files",
+        "themes", "updates", "usoshared", "vs", "vscode", "windows defender", "windowsapps",
+        "windows nt", "windows photo viewer", "windows portable devices", "windows sidebar",
+        "windows security", "x64", "x86", "yarn", "pnpm", "chocolatey", "composer", "go",
+        "gradle", "maven", "nvm", "pyenv", "conda", "anaconda", "miniconda", "docker", "wsl",
+        "cursor", "antigravity", "openai", "codex", "git", "github", "cloudflare"
+    };
+
+    public Task<long> CalculateSafeProgramSizeAsync(string installLocation, CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            if (string.IsNullOrWhiteSpace(installLocation) || !Directory.Exists(installLocation))
+                return 0L;
+
+            var check = _safety.ValidateTarget(installLocation);
+            if (!check.IsAllowed)
+                return 0L;
+
+            return QuarantineService.CalculateDirectorySizeSafe(installLocation, ct);
+        }, ct);
+    }
+
+    public Task<List<LeftoverItem>> ScanCombinedLeftoversAsync(
+        IReadOnlyList<InstalledProgram> targets,
+        IEnumerable<string>? protectedInstallLocations = null,
+        CancellationToken ct = default)
+    {
+        return Task.Run(async () =>
+        {
+            var merged = new List<LeftoverItem>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var target in targets)
+            {
+                ct.ThrowIfCancellationRequested();
+                var found = await ScanLeftoversAsync(target, ct, protectedInstallLocations);
+                foreach (var item in found)
+                {
+                    var key = item.IsRegistryKey
+                        ? $"reg:{item.IsMachineRegistry}:{item.RegistryViewKind}:{item.Path}"
+                        : $"fs:{item.Path}";
+                    if (seen.Add(key))
+                        merged.Add(item);
+                }
+            }
+
+            return merged
+                .OrderBy(r => r.Confidence)
+                .ThenBy(r => r.IsRegistryKey)
+                .ThenByDescending(r => r.SizeBytes)
+                .ToList();
+        }, ct);
+    }
+
+    public Task<List<OrphanedFolderItem>> ScanOrphanedAppFoldersAsync(
+        IReadOnlyList<InstalledProgram> installedPrograms,
+        CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            var knownTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in installedPrograms)
+            {
+                foreach (var t in BuildMatchTokens(p.Name, p.Publisher))
+                {
+                    var norm = NormalizeForMatch(t);
+                    if (norm.Length >= 3) knownTokens.Add(norm);
+                }
+                if (!string.IsNullOrWhiteSpace(p.InstallLocation))
+                {
+                    var dirName = Path.GetFileName(p.InstallLocation.TrimEnd('\\'));
+                    var normDir = NormalizeForMatch(dirName);
+                    if (normDir.Length >= 3) knownTokens.Add(normDir);
+                }
+                if (!string.IsNullOrWhiteSpace(p.PackageFullName))
+                {
+                    var prefix = p.PackageFullName.Split('_')[0];
+                    var normPkg = NormalizeForMatch(prefix);
+                    if (normPkg.Length >= 3) knownTokens.Add(normPkg);
+                }
+            }
+
+            var roots = new (string Dir, string Label)[]
+            {
+                (Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppData\\Roaming"),
+                (Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppData\\Local"),
+                (Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ProgramData")
+            };
+
+            var results = new List<OrphanedFolderItem>();
+            var cutoff = DateTime.Now.AddDays(-3);
+
+            foreach (var (root, label) in roots)
+            {
+                if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+                ct.ThrowIfCancellationRequested();
+
+                IEnumerable<string> dirs;
+                try { dirs = Directory.EnumerateDirectories(root); }
+                catch { continue; }
+
+                foreach (var dir in dirs)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        if (SafetyGuard.IsReparsePoint(dir)) continue;
+                        var name = Path.GetFileName(dir);
+                        if (string.IsNullOrWhiteSpace(name) || name.StartsWith('.') || name.StartsWith('$'))
+                            continue;
+                        if (OrphanIgnoreFolders.Contains(name))
+                            continue;
+
+                        var norm = NormalizeForMatch(name);
+                        if (norm.Length < 4) continue;
+
+                        if (knownTokens.Any(tok =>
+                            string.Equals(norm, tok, StringComparison.OrdinalIgnoreCase) ||
+                            (tok.Length >= 5 && norm.Contains(tok, StringComparison.OrdinalIgnoreCase)) ||
+                            (norm.Length >= 5 && tok.Contains(norm, StringComparison.OrdinalIgnoreCase))))
+                        {
+                            continue;
+                        }
+
+                        if (!_safety.ValidateTarget(dir).IsAllowed) continue;
+
+                        var mtime = Directory.GetLastWriteTime(dir);
+                        if (mtime > cutoff) continue;
+
+                        long size = QuarantineService.CalculateDirectorySizeSafe(dir, ct);
+                        if (size < 64 * 1024) continue;
+
+                        int days = Math.Max(0, (int)(DateTime.Now - mtime).TotalDays);
+                        results.Add(new OrphanedFolderItem
+                        {
+                            Path = dir,
+                            Name = name,
+                            LocationLabel = label,
+                            SizeBytes = size,
+                            LastModified = mtime,
+                            DaysUnused = days,
+                            Reason = $"Не найдено установленной программы с таким названием (не менялась {days} дн.)"
+                        });
+                    }
+                    catch { }
+                }
+            }
+
+            return results.OrderByDescending(r => r.SizeBytes).Take(120).ToList();
         }, ct);
     }
 

@@ -14,12 +14,14 @@ public partial class CleanupView : UserControl
     private readonly Dictionary<CleanupCategory, List<CleanupItem>> _resultsByCategory = new();
     private CleanupCategory _currentCategory = CleanupCategory.TempFiles;
     private CancellationTokenSource? _scanCts;
+    private bool _suppressMinSizeSave;
 
     public CleanupView(MainWindow main)
     {
         _main = main;
         InitializeComponent();
         SearchFolderBox.Text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        RestoreMinSizeSelection();
         UpdateBinLabel();
         UpdateCategoryUi();
         Loaded += async (_, _) =>
@@ -29,9 +31,40 @@ public partial class CleanupView : UserControl
         };
     }
 
+    private void RestoreMinSizeSelection()
+    {
+        _suppressMinSizeSave = true;
+        try
+        {
+            long saved = _main.Services.Settings.Current.LargeFileMinBytes;
+            for (int i = 0; i < MinSizeCombo.Items.Count; i++)
+            {
+                if (MinSizeCombo.Items[i] is ComboBoxItem cbi &&
+                    long.TryParse(cbi.Tag?.ToString(), out var val) &&
+                    val == saved)
+                {
+                    MinSizeCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            _suppressMinSizeSave = false;
+        }
+    }
+
+    private void MinSizeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressMinSizeSave || !IsLoaded) return;
+        long bytes = GetMinLargeSizeBytes();
+        _main.Services.Settings.Update(s => s with { LargeFileMinBytes = bytes });
+    }
+
     private static bool IsAutoScanCategory(CleanupCategory cat) => cat is
         CleanupCategory.TempFiles or
         CleanupCategory.AppCaches or
+        CleanupCategory.WindowsLeftovers or
         CleanupCategory.OldInstallers or
         CleanupCategory.BrokenShortcuts;
 
@@ -39,7 +72,7 @@ public partial class CleanupView : UserControl
     {
         var bin = Win32Interop.QueryRecycleBin();
         EmptyBinBtn.Content = bin.ItemCount > 0
-            ? $"Очистить корзину ({PortablePaths.FormatBytes(bin.SizeBytes)})"
+            ? $"Корзина ({PortablePaths.FormatBytes(bin.SizeBytes)})"
             : "Корзина пуста";
         EmptyBinBtn.IsEnabled = bin.ItemCount > 0;
     }
@@ -51,6 +84,7 @@ public partial class CleanupView : UserControl
         {
             case CleanupCategory.TempFiles: TabTemp.IsChecked = true; break;
             case CleanupCategory.AppCaches: TabCache.IsChecked = true; break;
+            case CleanupCategory.WindowsLeftovers: TabWin.IsChecked = true; break;
             case CleanupCategory.OldInstallers: TabInstallers.IsChecked = true; break;
             case CleanupCategory.Duplicates: TabDuplicates.IsChecked = true; break;
             case CleanupCategory.LargeFiles: TabLarge.IsChecked = true; break;
@@ -85,12 +119,17 @@ public partial class CleanupView : UserControl
             ResultsList.Visibility = Visibility.Visible;
             ResultsList.ItemsSource = null;
             ResultsList.ItemsSource = list;
+            SubtitleText.Text = $"Найдено: {list.Count} ({PortablePaths.FormatBytes(list.Sum(i => i.SizeBytes))})";
         }
         else
         {
             ResultsList.Visibility = Visibility.Collapsed;
             EmptyText.Visibility = Visibility.Visible;
             bool scanned = _resultsByCategory.ContainsKey(_currentCategory);
+            SubtitleText.Text = _currentCategory == CleanupCategory.WindowsLeftovers
+                ? "Кэш обновлений, дампы сбоев и отчёты об ошибках Windows"
+                : "Безопасная очистка и поиск дубликатов";
+
             EmptyText.Text = !scanned
                 ? (IsAutoScanCategory(_currentCategory)
                     ? "Загрузка..."
@@ -98,6 +137,7 @@ public partial class CleanupView : UserControl
                 : _currentCategory switch
                 {
                     CleanupCategory.AppCaches => "Кэши не найдены.",
+                    CleanupCategory.WindowsLeftovers => "Хвостов Windows не найдено (для части системных папок могут потребоваться права администратора).",
                     CleanupCategory.Duplicates => "Дубликатов не найдено.",
                     CleanupCategory.LargeFiles => "Крупных файлов не найдено.",
                     CleanupCategory.OldInstallers => "Старых установщиков нет.",
@@ -121,8 +161,9 @@ public partial class CleanupView : UserControl
     private async Task RunScanAsync(CleanupCategory category)
     {
         CancelRunning();
-        _scanCts = new CancellationTokenSource();
-        var ct = _scanCts.Token;
+        var cts = new CancellationTokenSource();
+        _scanCts = cts;
+        var ct = cts.Token;
 
         ScanBtn.IsEnabled = false;
         CancelBtn.Visibility = Visibility.Visible;
@@ -133,6 +174,7 @@ public partial class CleanupView : UserControl
 
         var progress = new Progress<ScanProgress>(p =>
         {
+            if (!ReferenceEquals(_scanCts, cts)) return;
             ProgressText.Text = $"{p.StatusText}  •  найдено: {p.ItemsFound} ({PortablePaths.FormatBytes(p.BytesFound)})";
         });
 
@@ -142,6 +184,7 @@ public partial class CleanupView : UserControl
             {
                 CleanupCategory.TempFiles => await _main.Services.Cleanup.ScanTempFilesAsync(progress, ct),
                 CleanupCategory.AppCaches => await _main.Services.Cleanup.ScanAppCachesAsync(progress, ct),
+                CleanupCategory.WindowsLeftovers => await _main.Services.Cleanup.ScanWindowsLeftoversAsync(progress, ct),
                 CleanupCategory.OldInstallers => await _main.Services.Cleanup.ScanOldInstallersAsync(30, progress, ct),
                 CleanupCategory.Duplicates => await _main.Services.Cleanup.ScanDuplicatesAsync([SearchFolderBox.Text], progress, ct),
                 CleanupCategory.LargeFiles => await _main.Services.Cleanup.ScanLargeFilesAsync([SearchFolderBox.Text], GetMinLargeSizeBytes(), progress, ct),
@@ -149,29 +192,36 @@ public partial class CleanupView : UserControl
                 _ => []
             };
 
+            if (!ReferenceEquals(_scanCts, cts)) return;
             _resultsByCategory[category] = items;
             if (_currentCategory == category)
-            {
                 UpdateCategoryUi();
-                if (items.Count == 0)
-                    EmptyText.Text = "Ничего не найдено — в этом разделе всё чисто.";
-            }
         }
         catch (OperationCanceledException)
         {
-            EmptyText.Visibility = Visibility.Visible;
-            EmptyText.Text = "Сканирование отменено.";
+            if (ReferenceEquals(_scanCts, cts))
+            {
+                EmptyText.Visibility = Visibility.Visible;
+                EmptyText.Text = "Сканирование отменено.";
+            }
         }
         catch (Exception ex)
         {
-            EmptyText.Visibility = Visibility.Visible;
-            EmptyText.Text = $"Ошибка сканирования: {ex.Message}";
+            if (ReferenceEquals(_scanCts, cts))
+            {
+                EmptyText.Visibility = Visibility.Visible;
+                EmptyText.Text = $"Ошибка сканирования: {ex.Message}";
+            }
         }
         finally
         {
-            ProgressPanel.Visibility = Visibility.Collapsed;
-            ScanBtn.IsEnabled = true;
-            CancelBtn.Visibility = Visibility.Collapsed;
+            if (ReferenceEquals(_scanCts, cts))
+            {
+                _scanCts = null;
+                ProgressPanel.Visibility = Visibility.Collapsed;
+                ScanBtn.IsEnabled = true;
+                CancelBtn.Visibility = Visibility.Collapsed;
+            }
         }
     }
 
@@ -200,10 +250,8 @@ public partial class CleanupView : UserControl
         UpdateQueueFooter();
     }
 
-    private List<CleanupItem> GetAllSelected()
-    {
-        return _resultsByCategory.Values.SelectMany(l => l).Where(i => i.IsSelected).ToList();
-    }
+    private List<CleanupItem> GetAllSelected() =>
+        _resultsByCategory.Values.SelectMany(l => l).Where(i => i.IsSelected).ToList();
 
     private Dictionary<string, int> GetDuplicateGroupCounts()
     {
@@ -231,7 +279,7 @@ public partial class CleanupView : UserControl
         if (!ConfirmDialog.Ask(
                 _main,
                 "Переместить в карантин?",
-                $"В карантин будет перемещено объектов: {selected.Count} ({PortablePaths.FormatBytes(selected.Sum(s => s.SizeBytes))}).\n\nВы сможете восстановить их из раздела «Карантин и копии».",
+                $"В карантин будет перемещено: {selected.Count} ({PortablePaths.FormatBytes(selected.Sum(s => s.SizeBytes))}).",
                 "В карантин"))
         {
             return;
@@ -248,7 +296,7 @@ public partial class CleanupView : UserControl
         if (!ConfirmDialog.Ask(
                 _main,
                 "Удалить выбранные файлы навсегда?",
-                $"Будет удалено без возможности восстановления: {selected.Count} объектов ({PortablePaths.FormatBytes(selected.Sum(s => s.SizeBytes))}).\n\nПоследняя копия в каждой группе дубликатов защищена автоматически.",
+                $"Будет удалено без возможности восстановления: {selected.Count} ({PortablePaths.FormatBytes(selected.Sum(s => s.SizeBytes))}).",
                 "Удалить навсегда",
                 isDanger: true))
         {
@@ -272,11 +320,8 @@ public partial class CleanupView : UserControl
         _main.ShowToast(result.Message);
         _main.RefreshQuarantineBadge();
 
-        // Remove processed items that no longer exist from cached lists
         foreach (var kv in _resultsByCategory)
-        {
             kv.Value.RemoveAll(item => !File.Exists(item.Path) && !Directory.Exists(item.Path));
-        }
 
         UpdateCategoryUi();
     }
@@ -288,7 +333,7 @@ public partial class CleanupView : UserControl
         if (!ConfirmDialog.Ask(
                 _main,
                 "Очистить корзину Windows?",
-                $"В корзине {bin.ItemCount} объектов ({PortablePaths.FormatBytes(bin.SizeBytes)}). После очистки восстановить их будет нельзя.",
+                $"В корзине {bin.ItemCount} объектов ({PortablePaths.FormatBytes(bin.SizeBytes)}).",
                 "Очистить корзину",
                 isDanger: true))
         {
@@ -311,6 +356,48 @@ public partial class CleanupView : UserControl
     {
         if (sender is Button btn && btn.Tag is string path)
             Win32Interop.RevealInExplorer(path);
+    }
+
+    private void MenuReveal_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.Tag is string path)
+            Win32Interop.RevealInExplorer(path);
+    }
+
+    private void MenuMap_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.Tag is string path)
+        {
+            var dir = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                _main.OpenSpaceMapAt(dir);
+        }
+    }
+
+    private void MenuCopyPath_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.Tag is string path)
+        {
+            Clipboard.SetText(path);
+            _main.ShowToast("Путь скопирован.");
+        }
+    }
+
+    private async void MenuQuarantineOne_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem mi || mi.Tag is not CleanupItem item) return;
+        var res = await _main.Services.Quarantine.MoveToQuarantineAsync(item.Path, item.Reason, item.DisplayName);
+        if (!res.Success && await _main.TryUnlockPathAsync(item.Path))
+            res = await _main.Services.Quarantine.MoveToQuarantineAsync(item.Path, item.Reason, item.DisplayName);
+
+        _main.ShowToast(res.Message);
+        if (res.Success)
+        {
+            foreach (var kv in _resultsByCategory)
+                kv.Value.RemoveAll(i => string.Equals(i.Path, item.Path, StringComparison.OrdinalIgnoreCase));
+            _main.RefreshQuarantineBadge();
+            UpdateCategoryUi();
+        }
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => CancelRunning();

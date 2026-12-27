@@ -227,4 +227,67 @@ public sealed class CoreTests : IDisposable
         Assert.Contains("example", tokens);
         Assert.Contains("acmesoft", tokens);
     }
+
+    [Fact]
+    public void SettingsStore_PersistsPreferencesAndHandlesCorruptJson()
+    {
+        var store = new SettingsStore(_paths);
+        store.Update(s => s with
+        {
+            Language = "en",
+            WindowWidth = 1400,
+            WindowHeight = 900,
+            LargeFileMinBytes = 524288000,
+            ShowSpaceMapTopList = true
+        });
+
+        var reloaded = new SettingsStore(_paths);
+        Assert.Equal("en", reloaded.Current.Language);
+        Assert.Equal(1400, reloaded.Current.WindowWidth);
+        Assert.Equal(524288000, reloaded.Current.LargeFileMinBytes);
+        Assert.True(reloaded.Current.ShowSpaceMapTopList);
+
+        // Corrupt JSON should safely fall back to defaults without crashing
+        File.WriteAllText(Path.Combine(_paths.DataDir, "settings.json"), "{not-valid-json");
+        var safe = new SettingsStore(_paths);
+        Assert.Equal("ru", safe.Current.Language);
+        Assert.Equal(1240, safe.Current.WindowWidth);
+    }
+
+    [Fact]
+    public void SafetyGuard_AllowsOnlyChildrenOfSafeWindowsCleanupFolders()
+    {
+        var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var wuDir = Path.Combine(winDir, "SoftwareDistribution", "Download");
+        var minidumpDir = Path.Combine(winDir, "Minidump");
+
+        // Parent dirs themselves MUST remain blocked
+        Assert.False(_safety.ValidateTarget(winDir).IsAllowed);
+        Assert.False(_safety.ValidateTarget(Path.Combine(winDir, "System32")).IsAllowed);
+        Assert.False(_safety.ValidateTarget(wuDir).IsAllowed);
+        Assert.False(_safety.ValidateTarget(minidumpDir).IsAllowed);
+
+        // Children inside safe Windows cleanup folders are allowed
+        Assert.True(_safety.ValidateTarget(Path.Combine(wuDir, "sample.tmp")).IsAllowed);
+        Assert.True(_safety.ValidateTarget(Path.Combine(minidumpDir, "010126-1000-01.dmp")).IsAllowed);
+        Assert.True(_safety.ValidateTarget(Path.Combine(winDir, "MEMORY.DMP")).IsAllowed);
+        Assert.True(_safety.ValidateTarget(Path.Combine(winDir, "Logs", "CBS", "CbsPersist_2026.cab")).IsAllowed);
+        Assert.False(_safety.ValidateTarget(Path.Combine(winDir, "Logs", "CBS", "CBS.log")).IsAllowed);
+    }
+
+    [Fact]
+    public void FileLockDetector_ProtectsCriticalSystemProcessesAndAtlas()
+    {
+        Assert.True(Atlas.Core.Native.FileLockDetector.IsCriticalProcessName("explorer"));
+        Assert.True(Atlas.Core.Native.FileLockDetector.IsCriticalProcessName("lsass.exe"));
+        Assert.True(Atlas.Core.Native.FileLockDetector.IsCriticalProcessName("csrss"));
+        Assert.True(Atlas.Core.Native.FileLockDetector.IsCriticalProcessName("anything", Environment.ProcessId));
+        Assert.False(Atlas.Core.Native.FileLockDetector.IsCriticalProcessName("notepad", 99999));
+
+        var (closed, refused, failed) = Atlas.Core.Native.FileLockDetector.TryCloseProcesses(
+            [new Atlas.Core.Native.LockingProcessInfo(4, 0, "System", "system", true, false)]);
+        Assert.Equal(0, closed);
+        Assert.Equal(1, refused);
+        Assert.Equal(0, failed);
+    }
 }

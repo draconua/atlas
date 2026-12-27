@@ -1,3 +1,4 @@
+using Atlas.App.Helpers;
 using Atlas.App.Views;
 using Atlas.Core.Native;
 using System.IO;
@@ -29,6 +30,31 @@ public partial class MainWindow : Window
         Services = services;
         InitializeComponent();
 
+        // Apply saved language & restore window bounds safely inside virtual screen
+        var cfg = Services.Settings.Current;
+        Loc.ApplyLanguage(cfg.Language);
+        LangRuBtn.IsChecked = !Loc.IsEnglish;
+        LangEnBtn.IsChecked = Loc.IsEnglish;
+
+        Width = Math.Clamp(cfg.WindowWidth, MinWidth, Math.Max(MinWidth, SystemParameters.VirtualScreenWidth));
+        Height = Math.Clamp(cfg.WindowHeight, MinHeight, Math.Max(MinHeight, SystemParameters.VirtualScreenHeight));
+        if (cfg.WindowLeft.HasValue && cfg.WindowTop.HasValue)
+        {
+            double left = cfg.WindowLeft.Value;
+            double top = cfg.WindowTop.Value;
+            if (left >= SystemParameters.VirtualScreenLeft - 20 &&
+                left + 120 <= SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth &&
+                top >= SystemParameters.VirtualScreenTop - 20 &&
+                top + 80 <= SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Left = left;
+                Top = top;
+            }
+        }
+        if (cfg.IsMaximized)
+            WindowState = WindowState.Maximized;
+
         SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(this).Handle;
@@ -46,18 +72,57 @@ public partial class MainWindow : Window
         NavigateTo("Overview");
     }
 
+    private void Lang_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        if (sender is RadioButton rb && rb.Tag is string lang)
+        {
+            Loc.ApplyLanguage(lang);
+            Services.Settings.Update(s => s with { Language = lang });
+            UpdatePrivilegeUi();
+            ShowToast(lang == "en"
+                ? "Language switched to English (sidebar & dialogs updated)."
+                : "Язык переключён на русский.");
+        }
+    }
+
+    public async Task<bool> TryUnlockPathAsync(string path)
+    {
+        var lockers = await Task.Run(() => FileLockDetector.FindLockingProcesses(path));
+        if (lockers.Count == 0) return false;
+
+        var dlg = new FileLockedDialog(path, lockers) { Owner = this };
+        if (dlg.ShowDialog() != true) return false;
+
+        var (closed, refused, failed) = await Task.Run(() => FileLockDetector.TryCloseProcesses(lockers));
+        if (closed > 0)
+        {
+            ShowToast(Loc.Pick(
+                $"Закрыто программ: {closed}" + (refused > 0 ? $", защищённых: {refused}" : "") + (failed > 0 ? $", не закрыто: {failed}" : ""),
+                $"Closed apps: {closed}" + (refused > 0 ? $", protected: {refused}" : "") + (failed > 0 ? $", failed: {failed}" : "")));
+            return true;
+        }
+        if (failed > 0)
+        {
+            ShowToast(Loc.Pick(
+                "Программа не закрылась — возможно, открыт запрос сохранения файла.",
+                "App did not close — it may have an unsaved changes prompt open."));
+        }
+        return false;
+    }
+
     private void UpdatePrivilegeUi()
     {
         if (Win32Interop.IsElevated())
         {
             PrivilegeDot.Fill = (Brush)FindResource("SuccessBrush");
-            PrivilegeText.Text = "Режим администратора";
+            PrivilegeText.Text = Loc.Pick("Режим администратора", "Administrator");
             ElevateBtn.Visibility = Visibility.Collapsed;
         }
         else
         {
             PrivilegeDot.Fill = (Brush)FindResource("SlateBrush");
-            PrivilegeText.Text = "Обычный режим";
+            PrivilegeText.Text = Loc.Pick("Обычный режим", "Standard mode");
             ElevateBtn.Visibility = Visibility.Visible;
         }
     }
@@ -239,6 +304,20 @@ public partial class MainWindow : Window
                 _programsView?.HandleDroppedPath(first);
             }
         }
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+        Services.Settings.Update(s => s with
+        {
+            WindowWidth = bounds.Width,
+            WindowHeight = bounds.Height,
+            WindowLeft = bounds.Left,
+            WindowTop = bounds.Top,
+            IsMaximized = WindowState == WindowState.Maximized
+        });
+        base.OnClosing(e);
     }
 
     protected override void OnClosed(EventArgs e)

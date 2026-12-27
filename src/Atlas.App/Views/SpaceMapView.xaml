@@ -15,11 +15,30 @@
         <!-- Header -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <StackPanel>
-                <TextBlock Text="Карта пространства" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock Text="{DynamicResource NavSpaceMap}" FontSize="22" FontWeight="SemiBold"/>
                 <TextBlock x:Name="HeaderSummaryText" Text="Анализ занятого места"
                            FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" Typography.NumeralAlignment="Tabular"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <ToggleButton x:Name="TopListToggle" Content="Топ-20" Padding="10,6" Margin="0,0,8,0"
+                              Cursor="Hand" Checked="TopListToggle_Changed" Unchecked="TopListToggle_Changed">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border x:Name="Bd" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                <TextBlock x:Name="Txt" Text="{TemplateBinding Content}" FontSize="12.5" Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgSelectedBrush}"/>
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </ToggleButton.Template>
+                </ToggleButton>
                 <ComboBox x:Name="DriveCombo" Width="210" Margin="0,0,8,0" DisplayMemberPath="Display" SelectionChanged="DriveCombo_SelectionChanged"/>
                 <Button Content="Папка..." Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="PickFolder_Click"/>
                 <Button x:Name="StopBtn" Content="Остановить" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="Stop_Click"/>
@@ -60,15 +79,70 @@
             </StackPanel>
         </Border>
 
-        <!-- Embedded Treemap Canvas -->
-        <Border Grid.Row="3"
-                BorderBrush="{StaticResource BorderSubtleBrush}"
-                BorderThickness="1"
-                CornerRadius="6"
-                ClipToBounds="True"
-                MinHeight="200">
-            <ctrl:TreemapControl x:Name="MapControl"/>
-        </Border>
+        <!-- Map + optional Top-20 Side Panel -->
+        <Grid Grid.Row="3" MinHeight="200">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="TopGapCol" Width="0"/>
+                <ColumnDefinition x:Name="TopPanelCol" Width="0"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    ClipToBounds="True">
+                <ctrl:TreemapControl x:Name="MapControl"/>
+            </Border>
+
+            <Border x:Name="TopListPanel"
+                    Grid.Column="2"
+                    Background="{StaticResource BgSurfaceBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Visibility="Collapsed"
+                    MinHeight="0">
+                <Grid MinHeight="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" Padding="12,9" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
+                        <TextBlock Text="Топ-20 самых тяжёлых" FontSize="12.5" FontWeight="SemiBold"/>
+                    </Border>
+                    <ListBox x:Name="TopListBox"
+                             Grid.Row="1"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             SelectionChanged="TopListBox_SelectionChanged"
+                             MouseDoubleClick="TopListBox_MouseDoubleClick">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource AtlasListBoxItem}">
+                                <Setter Property="Padding" Value="10,7"/>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                        <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding ShareText}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding SizeFormatted}" FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+        </Grid>
 
         <!-- Bottom Action Bar & Legend -->
         <Border Grid.Row="4"

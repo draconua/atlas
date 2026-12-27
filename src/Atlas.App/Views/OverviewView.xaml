@@ -11,7 +11,7 @@
         <!-- Header -->
         <Grid Grid.Row="0" Margin="0,0,0,18">
             <StackPanel>
-                <TextBlock Text="Обзор" FontSize="24" FontWeight="SemiBold"/>
+                <TextBlock Text="{DynamicResource NavOverview}" FontSize="24" FontWeight="SemiBold"/>
                 <TextBlock Text="Диски, сводка и последние действия"
                            Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,0"/>
             </StackPanel>

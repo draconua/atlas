@@ -127,17 +127,37 @@ public sealed class SafetyGuard
         if (string.IsNullOrEmpty(root) || string.Equals(full, NormalizePath(root), StringComparison.OrdinalIgnoreCase))
             return SafetyResult.Deny("Нельзя удалять корневую папку диска.");
 
-        // Explicitly allow Windows\Temp children (not Windows\Temp itself) when requested
-        var winTemp = NormalizeOrNull(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"));
-        bool isInsideWinTemp = allowInsideWindowsTemp && winTemp is not null && IsStrictlyUnder(full, winTemp);
+        // Explicitly allow strictly scoped safe Windows cleanup targets (never the parent dirs themselves!)
+        var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var winTemp = NormalizeOrNull(Path.Combine(winDir, "Temp"));
+        var wuDownload = NormalizeOrNull(Path.Combine(winDir, "SoftwareDistribution", "Download"));
+        var minidumpDir = NormalizeOrNull(Path.Combine(winDir, "Minidump"));
+        var memoryDmp = NormalizeOrNull(Path.Combine(winDir, "MEMORY.DMP"));
+        var deliveryOptCache = NormalizeOrNull(Path.Combine(winDir, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache"));
+        var cbsLogs = NormalizeOrNull(Path.Combine(winDir, "Logs", "CBS"));
+
+        bool isInsideSafeWindowsCleanup =
+            (allowInsideWindowsTemp && winTemp is not null && IsStrictlyUnder(full, winTemp)) ||
+            (wuDownload is not null && IsStrictlyUnder(full, wuDownload)) ||
+            (minidumpDir is not null && IsStrictlyUnder(full, minidumpDir)) ||
+            (memoryDmp is not null && string.Equals(full, memoryDmp, StringComparison.OrdinalIgnoreCase) && !Directory.Exists(full)) ||
+            (deliveryOptCache is not null && IsStrictlyUnder(full, deliveryOptCache)) ||
+            (cbsLogs is not null && IsStrictlyUnder(full, cbsLogs) && full.EndsWith(".cab", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(full));
 
         // Explicitly allow Atlas internal quarantine/backup slots only when explicitly requested
         bool isInsideAtlasData = allowInsideAtlasDataForQuarantineOps && IsStrictlyUnder(full, NormalizePath(_paths.DataDir));
 
-        if (_protectedExactPaths.Contains(full) || (winTemp is not null && string.Equals(full, winTemp, StringComparison.OrdinalIgnoreCase)))
+        if (_protectedExactPaths.Contains(full) ||
+            (winTemp is not null && string.Equals(full, winTemp, StringComparison.OrdinalIgnoreCase)) ||
+            (wuDownload is not null && string.Equals(full, wuDownload, StringComparison.OrdinalIgnoreCase)) ||
+            (minidumpDir is not null && string.Equals(full, minidumpDir, StringComparison.OrdinalIgnoreCase)) ||
+            (deliveryOptCache is not null && string.Equals(full, deliveryOptCache, StringComparison.OrdinalIgnoreCase)) ||
+            (cbsLogs is not null && string.Equals(full, cbsLogs, StringComparison.OrdinalIgnoreCase)))
+        {
             return SafetyResult.Deny("Это защищённая системная или основная пользовательская папка.");
+        }
 
-        if (!isInsideWinTemp && !isInsideAtlasData)
+        if (!isInsideSafeWindowsCleanup && !isInsideAtlasData)
         {
             var appRootNorm = NormalizePath(_paths.AppRoot);
             var dataDirNorm = NormalizePath(_paths.DataDir);

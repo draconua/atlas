@@ -1,0 +1,20 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <sys:String x:Key="AppSubtitle">Порядок в Windows</sys:String>
+    <sys:String x:Key="NavOverview">Обзор</sys:String>
+    <sys:String x:Key="NavPrograms">Программы</sys:String>
+    <sys:String x:Key="NavSpaceMap">Карта пространства</sys:String>
+    <sys:String x:Key="NavCleanup">Очистка и поиск</sys:String>
+    <sys:String x:Key="NavStartup">Автозагрузка</sys:String>
+    <sys:String x:Key="NavDrivers">Драйверы</sys:String>
+    <sys:String x:Key="NavQuarantine">Карантин и копии</sys:String>
+    <sys:String x:Key="NavJournal">Журнал</sys:String>
+    <sys:String x:Key="FooterPortable">Локальный портативный режим</sys:String>
+    <sys:String x:Key="FooterNormalMode">Обычный режим</sys:String>
+    <sys:String x:Key="FooterAdminMode">Режим администратора</sys:String>
+    <sys:String x:Key="FooterElevate">От администратора</sys:String>
+    <sys:String x:Key="ToastClose">Закрыть</sys:String>
+    <sys:String x:Key="DropTitle">Отпустите ярлык или файл программы</sys:String>
+    <sys:String x:Key="DropSubtitle">Atlas определит программу, покажет её данные и поможет аккуратно удалить её с остатками</sys:String>
+</ResourceDictionary>

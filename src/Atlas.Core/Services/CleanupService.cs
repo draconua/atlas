@@ -10,6 +10,7 @@ public enum CleanupCategory
 {
     TempFiles,
     AppCaches,
+    WindowsLeftovers,
     OldInstallers,
     Duplicates,
     LargeFiles,
@@ -157,6 +158,121 @@ public sealed class CleanupService
                             total += fi.Length;
                         }
                         catch { }
+                    }
+                }
+                catch { }
+            }
+
+            progress?.Report(new ScanProgress("Готово", items.Count, total));
+            return items.OrderByDescending(i => i.SizeBytes).ToList();
+        }, ct);
+    }
+
+    public Task<List<CleanupItem>> ScanWindowsLeftoversAsync(IProgress<ScanProgress>? progress = null, CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            var items = new List<CleanupItem>();
+            long total = 0;
+            var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+            void ScanChildren(string dir, string reason)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir) || SafetyGuard.IsReparsePoint(dir))
+                    return;
+                try
+                {
+                    foreach (var entry in Directory.EnumerateFileSystemEntries(dir))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (SafetyGuard.IsReparsePoint(entry)) continue;
+                        if (!_safety.ValidateTarget(entry).IsAllowed) continue;
+                        try
+                        {
+                            bool isDir = Directory.Exists(entry);
+                            long size = isDir
+                                ? QuarantineService.CalculateDirectorySizeSafe(entry, ct)
+                                : new FileInfo(entry).Length;
+                            if (size == 0) continue;
+
+                            items.Add(new CleanupItem
+                            {
+                                Category = CleanupCategory.WindowsLeftovers,
+                                Path = entry,
+                                DisplayName = Path.GetFileName(entry),
+                                Reason = reason,
+                                SizeBytes = size,
+                                IsDirectory = isDir,
+                                LastModified = isDir ? Directory.GetLastWriteTime(entry) : File.GetLastWriteTime(entry)
+                            });
+                            total += size;
+                            if (items.Count % 20 == 0)
+                                progress?.Report(new ScanProgress("Проверка хвостов Windows...", items.Count, total));
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+
+            ScanChildren(Path.Combine(winDir, "SoftwareDistribution", "Download"), "Кэш загрузок обновлений Windows — при необходимости скачается снова");
+            ScanChildren(Path.Combine(winDir, "Minidump"), "Небольшой дамп памяти после сбоя системы");
+            ScanChildren(Path.Combine(winDir, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache"), "Кэш доставки обновлений Windows");
+            ScanChildren(Path.Combine(programData, "Microsoft", "Windows", "WER", "ReportArchive"), "Архив отчётов об ошибках Windows");
+            ScanChildren(Path.Combine(programData, "Microsoft", "Windows", "WER", "ReportQueue"), "Очередь отчётов об ошибках Windows");
+            ScanChildren(Path.Combine(localAppData, "CrashDumps"), "Дампы падений приложений");
+
+            // Check MEMORY.DMP exact file
+            var memDump = Path.Combine(winDir, "MEMORY.DMP");
+            if (File.Exists(memDump) && !SafetyGuard.IsReparsePoint(memDump) && _safety.ValidateTarget(memDump).IsAllowed)
+            {
+                try
+                {
+                    var fi = new FileInfo(memDump);
+                    if (fi.Length > 0)
+                    {
+                        items.Add(new CleanupItem
+                        {
+                            Category = CleanupCategory.WindowsLeftovers,
+                            Path = memDump,
+                            DisplayName = fi.Name,
+                            Reason = "Полный дамп памяти после синего экрана Windows",
+                            SizeBytes = fi.Length,
+                            IsDirectory = false,
+                            LastModified = fi.LastWriteTime
+                        });
+                        total += fi.Length;
+                    }
+                }
+                catch { }
+            }
+
+            // CBS archived .cab logs
+            var cbsDir = Path.Combine(winDir, "Logs", "CBS");
+            if (Directory.Exists(cbsDir) && !SafetyGuard.IsReparsePoint(cbsDir))
+            {
+                try
+                {
+                    foreach (var cab in Directory.EnumerateFiles(cbsDir, "*.cab"))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!_safety.ValidateTarget(cab).IsAllowed) continue;
+                        var fi = new FileInfo(cab);
+                        if (fi.Length == 0) continue;
+                        items.Add(new CleanupItem
+                        {
+                            Category = CleanupCategory.WindowsLeftovers,
+                            Path = cab,
+                            DisplayName = fi.Name,
+                            Reason = "Архив старого журнала обновлений компонентов Windows",
+                            SizeBytes = fi.Length,
+                            IsDirectory = false,
+                            LastModified = fi.LastWriteTime
+                        });
+                        total += fi.Length;
                     }
                 }
                 catch { }
