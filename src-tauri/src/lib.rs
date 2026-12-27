@@ -12,7 +12,7 @@ pub mod uninstaller;
 use portable::PortablePaths;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use types::*;
@@ -25,6 +25,8 @@ pub struct AppState {
     pub allowed_paths: Mutex<HashSet<String>>,
     /// Tracks duplicate group membership so cleanup refuses removing every copy at once.
     pub duplicate_groups: Mutex<HashMap<String, Vec<String>>>,
+    /// Serializes cleanup operations so concurrent calls cannot bypass duplicate protection.
+    pub cleanup_lock: Arc<Mutex<()>>,
 }
 
 fn register_paths(state: &AppState, raw_paths: impl IntoIterator<Item = String>) {
@@ -38,7 +40,10 @@ fn register_paths(state: &AppState, raw_paths: impl IntoIterator<Item = String>)
 
 fn register_treemap_nodes(state: &AppState, node: &TreemapNode) {
     let mut paths = Vec::new();
-    collect_treemap_paths(node, &mut paths);
+    // Never register the scan root itself as removable — only its children.
+    for ch in &node.children {
+        collect_treemap_paths(ch, &mut paths);
+    }
     register_paths(state, paths);
 }
 
@@ -136,7 +141,12 @@ async fn list_programs() -> Result<Vec<InstalledProgram>, String> {
 
 #[tauri::command]
 fn inspect_program(state: State<'_, AppState>, program: InstalledProgram) -> ProgramDetail {
-    let detail = uninstaller::inspect_program(&program);
+    // Re-read program metadata from Windows instead of trusting UI-supplied paths/fields.
+    let verified = uninstaller::list_installed_programs()
+        .into_iter()
+        .find(|p| p.id == program.id)
+        .unwrap_or(program);
+    let detail = uninstaller::inspect_program(&verified);
     register_paths(
         &state,
         detail
@@ -327,48 +337,64 @@ async fn execute_cleanup(
     state: State<'_, AppState>,
     request: ExecuteCleanupRequest,
 ) -> Result<ExecuteCleanupResult, String> {
-    // 1. Ensure every target path was explicitly discovered by Atlas in this session.
-    {
-        let allowed = state.allowed_paths.lock().unwrap_or_else(|e| e.into_inner());
+    let lock = Arc::clone(&state.cleanup_lock);
+    let allowed_snapshot: HashSet<String> = state
+        .allowed_paths
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let groups_snapshot: HashMap<String, Vec<String>> = state
+        .duplicate_groups
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let paths = state.paths.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        // Hold cleanup_lock across validation + execution so parallel requests cannot remove the last duplicate copy.
+        let _cleanup_guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
         for item in &request.items {
             if item.kind.as_deref() == Some("registry") {
-                continue;
+                return Err("Записи Windows нельзя удалять через очистку файлов.".to_string());
             }
-            if !allowed.contains(&item.path.to_lowercase()) {
+            if !allowed_snapshot.contains(&item.path.to_lowercase()) {
                 return Err(format!(
                     "Объект не найден в результатах проверки — сначала выполните сканирование: {}",
                     item.path
                 ));
             }
         }
-    }
 
-    // 2. Backend duplicate safety guard: never allow deleting ALL copies of a duplicate group.
-    {
-        let req_set: HashSet<String> = request
+        let req_norms: Vec<String> = request
             .items
             .iter()
-            .map(|i| i.path.to_lowercase())
+            .map(|i| safety::normalize_path(Path::new(&i.path)))
             .collect();
-        let groups = state
-            .duplicate_groups
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        for (gid, members) in groups.iter() {
-            let existing: Vec<&String> = members.iter().filter(|m| Path::new(m).exists()).collect();
-            if existing.len() >= 2 && existing.iter().all(|m| req_set.contains(m.as_str())) {
+        for (gid, members) in groups_snapshot.iter() {
+            let existing: Vec<String> = members
+                .iter()
+                .filter(|m| Path::new(m).exists())
+                .map(|m| safety::normalize_path(Path::new(m)))
+                .collect();
+            if existing.is_empty() {
+                continue;
+            }
+            let would_remove_all = existing
+                .iter()
+                .all(|m| req_norms.iter().any(|r| safety::is_same_or_inside(m, r)));
+            if would_remove_all {
                 return Err(format!(
-                    "Нельзя убрать все копии одного и того же файла (группа #{}). Оставьте хотя бы одну копию.",
+                    "Нельзя убрать последнюю копию файла (группа дубликатов #{}). Оставьте хотя бы один экземпляр.",
                     &gid[..gid.len().min(6)]
                 ));
             }
         }
-    }
 
-    let paths = state.paths.clone();
-    tauri::async_runtime::spawn_blocking(move || scanner::execute_cleanup(&paths, request))
-        .await
-        .map_err(|e| e.to_string())?
+        scanner::execute_cleanup(&paths, request)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -534,6 +560,7 @@ pub fn run(paths: PortablePaths) {
         settings: Mutex::new(settings),
         allowed_paths: Mutex::new(HashSet::new()),
         duplicate_groups: Mutex::new(HashMap::new()),
+        cleanup_lock: Arc::new(Mutex::new(())),
     };
 
     tauri::Builder::default()

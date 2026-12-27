@@ -119,21 +119,25 @@ pub fn list_win32_programs() -> Vec<InstalledProgram> {
                 let raw_install_location: Option<String> = sub
                     .get_value::<String, _>("InstallLocation")
                     .ok()
-                    .map(|s| s.trim().trim_matches('"').to_string())
+                    .map(|s| expand_env_vars(s.trim().trim_matches('"')))
                     .filter(|s| !s.is_empty());
                 let install_loc_missing = raw_install_location
                     .as_deref()
-                    .map(|p| !Path::new(p).exists())
+                    .map(|p| {
+                        let path = Path::new(p);
+                        drive_root_exists(path) && !path.exists()
+                    })
                     .unwrap_or(false);
                 let install_location = raw_install_location.filter(|s| Path::new(s).exists());
 
                 let uninst_missing = uninstall_string
                     .as_deref()
-                    .map(is_direct_uninstaller_missing)
+                    .map(|cmd| is_direct_uninstaller_missing(&expand_env_vars(cmd)))
                     .unwrap_or(false);
 
-                // Detect "ghost" entries whose recorded install folder AND uninstaller executable no longer exist
-                let is_ghost = uninst_missing && (install_loc_missing || install_location.is_none());
+                // Conservative ghost detection: require explicit missing InstallLocation on a mounted drive
+                // AND missing direct uninstaller executable, so healthy apps are never flagged.
+                let is_ghost = uninst_missing && install_loc_missing;
                 let ghost_reason = if is_ghost {
                     Some("Папка программы и файл удаления уже отсутствуют на диске".to_string())
                 } else {
@@ -197,6 +201,7 @@ try {
     [PSCustomObject]@{
       name = [string]$displayName
       packageFullName = [string]$p.PackageFullName
+      packageFamilyName = [string]$p.PackageFamilyName
       publisher = [string]$publisherName
       version = [string]$p.Version
       installLocation = [string]$p.InstallLocation
@@ -260,7 +265,11 @@ try {
                         estimated_size_bytes: 0,
                         registry_key: pkg_full.clone(),
                         registry_hive: "APPX".to_string(),
-                        display_icon: None,
+                        display_icon: v
+                            .get("packageFamilyName")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty()),
                         is_store_app: true,
                         store_package_full_name: Some(pkg_full),
                         is_ghost: false,
@@ -291,9 +300,46 @@ fn is_direct_uninstaller_missing(cmd_str: &str) -> bool {
         return false;
     }
     if lower.ends_with(".exe") && (exe_clean.contains('\\') || exe_clean.contains('/')) {
-        return !Path::new(exe_clean).exists();
+        let p = Path::new(exe_clean);
+        return drive_root_exists(p) && !p.exists();
     }
     false
+}
+
+fn drive_root_exists(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    let bytes = s.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' {
+        let root = format!("{}:\\", (bytes[0] as char).to_ascii_uppercase());
+        return Path::new(&root).exists();
+    }
+    true
+}
+
+fn expand_env_vars(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after_start = &rest[start + 1..];
+        if let Some(end) = after_start.find('%') {
+            let var_name = &after_start[..end];
+            if !var_name.is_empty() {
+                if let Ok(val) = std::env::var(var_name) {
+                    out.push_str(&val);
+                    rest = &after_start[end + 1..];
+                    continue;
+                }
+            }
+            out.push('%');
+            rest = after_start;
+        } else {
+            out.push('%');
+            rest = after_start;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn inspect_program(program: &InstalledProgram) -> ProgramDetail {
@@ -365,38 +411,27 @@ pub fn find_leftover_candidates(program: &InstalledProgram) -> Vec<LeftoverCandi
         }
     }
 
-    // For Microsoft Store apps, check Packages\<PackageFamilyName>
+    // For Microsoft Store apps, match exact PackageFamilyName only and show as read-only info
+    // while the app is still installed so Windows manages its container safely.
     if program.is_store_app {
-        if let (Some(pkg_full), Ok(local)) = (&program.store_package_full_name, std::env::var("LOCALAPPDATA")) {
-            let packages_dir = PathBuf::from(local).join("Packages");
-            let prefix = pkg_full
-                .split('_')
-                .next()
-                .unwrap_or("")
-                .to_lowercase();
-            if !prefix.is_empty() {
-                if let Ok(rd) = fs::read_dir(&packages_dir) {
-                    for entry in rd.flatten() {
-                        let name = entry.file_name().to_string_lossy().to_string();
-                        if name.to_lowercase().starts_with(&format!("{}_", prefix)) {
-                            let full = entry.path().to_string_lossy().to_string();
-                            let (sz, _) = dir_size_and_count(&entry.path());
-                            candidates.push(LeftoverCandidate {
-                                id: Uuid::new_v4().to_string(),
-                                kind: "folder".to_string(),
-                                path: full.clone(),
-                                name,
-                                size_bytes: sz,
-                                reason: "Папка данных приложения Microsoft Store (удаляется вместе с приложением)".to_string(),
-                                confidence: "high".to_string(),
-                                category: "data".to_string(),
-                                suggested_backup: sz > 0,
-                                is_dir: true,
-                                drive: extract_drive(&full),
-                            });
-                        }
-                    }
-                }
+        if let (Some(family), Ok(local)) = (&program.display_icon, std::env::var("LOCALAPPDATA")) {
+            let exact_dir = PathBuf::from(local).join("Packages").join(family);
+            if exact_dir.exists() && exact_dir.is_dir() {
+                let full = exact_dir.to_string_lossy().to_string();
+                let (sz, _) = dir_size_and_count(&exact_dir);
+                candidates.push(LeftoverCandidate {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "registry".to_string(),
+                    path: full.clone(),
+                    name: family.clone(),
+                    size_bytes: sz,
+                    reason: "Данные приложения Microsoft Store — используйте кнопку «Удалить штатно», Windows сама аккуратно уберёт эту папку.".to_string(),
+                    confidence: "high".to_string(),
+                    category: "data".to_string(),
+                    suggested_backup: false,
+                    is_dir: true,
+                    drive: extract_drive(&full),
+                });
             }
         }
         return candidates;

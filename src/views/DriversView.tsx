@@ -67,12 +67,13 @@ export function DriversView({ initialCheckResult, onError, onToast }: DriversVie
     }
   };
 
-  const handleSearchUpdates = async () => {
+  const handleSearchUpdates = async (silent = false) => {
     setSearchingUpdates(true);
     try {
       const res = await api.searchDriverUpdates();
       setUpdatesRes(res);
       setSelectedUpdateIds(new Set());
+      if (silent) return;
       if (res.warning) {
         onToast(res.warning);
       } else if (res.updates.length === 0) {
@@ -81,7 +82,7 @@ export function DriversView({ initialCheckResult, onError, onToast }: DriversVie
         onToast(`Найдено обновлений драйверов: ${res.updates.length}`);
       }
     } catch (e) {
-      onError(e);
+      if (!silent) onError(e);
     } finally {
       setSearchingUpdates(false);
     }
@@ -107,7 +108,7 @@ export function DriversView({ initialCheckResult, onError, onToast }: DriversVie
         res.rebootRequired ? ". Требуется перезагрузка Windows." : ""
       }`;
       onToast(summary);
-      await handleSearchUpdates();
+      await handleSearchUpdates(true);
     } catch (e) {
       onError(e);
     } finally {
@@ -167,7 +168,7 @@ export function DriversView({ initialCheckResult, onError, onToast }: DriversVie
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={handleSearchUpdates}
+                onClick={() => handleSearchUpdates(false)}
                 disabled={searchingUpdates || installing}
               >
                 <RefreshCw size={15} className={searchingUpdates ? "spin" : ""} />

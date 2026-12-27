@@ -53,6 +53,7 @@ export function TreemapWindow() {
   const [actionTarget, setActionTarget] = useState<TreemapNode | null>(null);
 
   const canvasRef = useRef<HTMLDivElement>(null);
+  const scanSeqRef = useRef(0);
   const [bounds, setBounds] = useState({ width: 960, height: 520 });
 
   useEffect(() => {
@@ -80,6 +81,7 @@ export function TreemapWindow() {
 
   const runScan = async (target: string, preserveParentStack = false) => {
     if (!target || target.startsWith("__other__:")) return;
+    const seq = ++scanSeqRef.current;
     setLoading(true);
     setError(null);
     setCurrentPath(target);
@@ -87,6 +89,7 @@ export function TreemapWindow() {
     setContextMenu(null);
     try {
       const res = await api.scanTreemap(target, 4);
+      if (scanSeqRef.current !== seq) return;
       setScan(res);
       if (preserveParentStack) {
         setNodeStack((prev) => {
@@ -101,9 +104,12 @@ export function TreemapWindow() {
       }
       setHovered(null);
     } catch (e) {
+      if (scanSeqRef.current !== seq) return;
       setError(String(e));
     } finally {
-      setLoading(false);
+      if (scanSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   };
 
@@ -195,7 +201,8 @@ export function TreemapWindow() {
           ? activeNode.path
           : currentPath;
       if (reloadTarget) {
-        await runScan(reloadTarget, nodeStack.length > 1);
+        // Reset parent snapshots so navigating Back never displays stale deleted items.
+        await runScan(reloadTarget, false);
       }
     } catch (e) {
       setToast(String(e).replace("ADMIN_REQUIRED:", ""));

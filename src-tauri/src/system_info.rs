@@ -104,6 +104,7 @@ pub fn list_startup_entries() -> Vec<StartupEntry> {
         let approved_user_folder = read_startup_approved(HKEY_CURRENT_USER, APPROVED_FOLDER_PATH);
         let approved_sys_folder = read_startup_approved(HKEY_LOCAL_MACHINE, APPROVED_FOLDER_PATH);
 
+        let empty_approved: HashMap<String, bool> = HashMap::new();
         let reg_sources = [
             (
                 HKEY_CURRENT_USER,
@@ -120,7 +121,7 @@ pub fn list_startup_entries() -> Vec<StartupEntry> {
                 r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
                 "HKCU\\...\\RunOnce",
                 "user",
-                &approved_user_run,
+                &empty_approved,
                 false,
             ),
             (
@@ -138,7 +139,7 @@ pub fn list_startup_entries() -> Vec<StartupEntry> {
                 r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
                 "HKLM\\...\\RunOnce",
                 "system",
-                &approved_sys_run,
+                &empty_approved,
                 false,
             ),
         ];
@@ -594,25 +595,32 @@ try {
   $searcher = $session.CreateUpdateSearcher()
   $res = $searcher.Search("IsInstalled=0 and Type='Driver' and IsHidden=0")
   $toInstall = New-Object -ComObject Microsoft.Update.UpdateColl
+  $skipped = 0
   foreach ($u in $res.Updates) {
     if ($ids -contains ([string]$u.Identity.UpdateID)) {
+      if (-not $u.EulaAccepted) { $u.AcceptEula() }
       [void]$toInstall.Add($u)
     }
   }
+  $skipped = $ids.Count - $toInstall.Count
   if ($toInstall.Count -eq 0) {
-    [PSCustomObject]@{ installed = 0; failed = 0; reboot = $false; messages = @('Выбранные обновления больше не найдены.') } | ConvertTo-Json -Compress
+    [PSCustomObject]@{ installed = 0; failed = $skipped; reboot = $false; messages = @('Выбранные обновления больше не найдены.') } | ConvertTo-Json -Compress
     exit 0
   }
   $downloader = $session.CreateUpdateDownloader()
   $downloader.Updates = $toInstall
   $dlRes = $downloader.Download()
+  if ($dlRes.ResultCode -ne 2 -and $dlRes.ResultCode -ne 3) {
+    [PSCustomObject]@{ installed = 0; failed = $toInstall.Count; reboot = $false; messages = @('Не удалось загрузить обновления из Windows Update.') } | ConvertTo-Json -Compress
+    exit 0
+  }
 
   $installer = $session.CreateUpdateInstaller()
   $installer.Updates = $toInstall
   $inRes = $installer.Install()
 
   $okCount = 0
-  $failCount = 0
+  $failCount = $skipped
   $msgs = @()
   for ($i = 0; $i -lt $toInstall.Count; $i++) {
     $u = $toInstall.Item($i)

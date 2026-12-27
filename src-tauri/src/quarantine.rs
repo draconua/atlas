@@ -277,17 +277,14 @@ fn move_path_safe(src: &Path, dst: &Path, is_dir: bool) -> Result<(), MoveError>
     if fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    // Cross-volume fallback: STRICT copy with sync_all + SHA-256 verification BEFORE touching source!
+    // Cross-volume fallback: STRICT copy with sync_all + SHA-256 + mtime re-check BEFORE touching source!
     if is_dir {
+        let mut expected_hashes = std::collections::HashMap::new();
         let (copied_bytes, copied_files) =
-            copy_dir_strict_verified(src, dst).map_err(MoveError::BeforeSourceDelete)?;
-        let (src_bytes, src_files) = verify_dir_counts(src).map_err(MoveError::BeforeSourceDelete)?;
-        if copied_bytes != src_bytes || copied_files != src_files {
-            return Err(MoveError::BeforeSourceDelete(format!(
-                "Проверка копии не прошла ({} файлов/{} Б вместо {} файлов/{} Б) — исходная папка сохранена.",
-                copied_files, copied_bytes, src_files, src_bytes
-            )));
-        }
+            copy_dir_strict_verified(src, dst, src, &mut expected_hashes)
+                .map_err(MoveError::BeforeSourceDelete)?;
+        verify_dir_matches_snapshot(src, src, &expected_hashes, copied_bytes, copied_files)
+            .map_err(MoveError::BeforeSourceDelete)?;
         fs::remove_dir_all(src).map_err(|e| {
             MoveError::DuringSourceDelete(format!(
                 "Не удалось удалить исходную папку {}: {}",
@@ -296,7 +293,22 @@ fn move_path_safe(src: &Path, dst: &Path, is_dir: bool) -> Result<(), MoveError>
             ))
         })?;
     } else {
-        copy_file_verified(src, dst).map_err(MoveError::BeforeSourceDelete)?;
+        let (copied_len, expected_hash, mtime_before) =
+            copy_file_verified(src, dst).map_err(MoveError::BeforeSourceDelete)?;
+        // Re-verify source was NOT modified while we copied it
+        let meta_after = fs::symlink_metadata(src).map_err(|e| {
+            MoveError::BeforeSourceDelete(format!("Не удалось перепроверить {}: {}", src.display(), e))
+        })?;
+        let mtime_after = meta_after.modified().ok();
+        let hash_after = hash_file(src).map_err(|e| {
+            MoveError::BeforeSourceDelete(format!("Не удалось перепроверить содержимое {}: {}", src.display(), e))
+        })?;
+        if meta_after.len() != copied_len || mtime_after != mtime_before || hash_after != expected_hash {
+            return Err(MoveError::BeforeSourceDelete(
+                "Исходный файл изменился во время переноса — операция отменена ради сохранности новых данных."
+                    .to_string(),
+            ));
+        }
         fs::remove_file(src).map_err(|e| {
             MoveError::DuringSourceDelete(format!(
                 "Не удалось удалить исходный файл {}: {}",
@@ -309,11 +321,15 @@ fn move_path_safe(src: &Path, dst: &Path, is_dir: bool) -> Result<(), MoveError>
 }
 
 /// Copies a single file, flushes it to disk, and verifies SHA-256 matches the source before returning.
-fn copy_file_verified(src: &Path, dst: &Path) -> Result<u64, String> {
+fn copy_file_verified(
+    src: &Path,
+    dst: &Path,
+) -> Result<(u64, String, Option<std::time::SystemTime>), String> {
     use std::io::Write;
-    let src_len = fs::metadata(src)
-        .map_err(|e| format!("Не удалось прочитать свойства {}: {}", src.display(), e))?
-        .len();
+    let meta_before = fs::symlink_metadata(src)
+        .map_err(|e| format!("Не удалось прочитать свойства {}: {}", src.display(), e))?;
+    let src_len = meta_before.len();
+    let mtime_before = meta_before.modified().ok();
     let mut reader = File::open(src)
         .map_err(|e| format!("Не удалось открыть исходный файл {}: {}", src.display(), e))?;
     let mut writer = File::create(dst)
@@ -355,11 +371,16 @@ fn copy_file_verified(src: &Path, dst: &Path) -> Result<u64, String> {
             src.display()
         ));
     }
-    Ok(copied)
+    Ok((copied, expected_hash, mtime_before))
 }
 
-/// Strictly copies a directory tree with full SHA-256 verification and sync_all on every file.
-fn copy_dir_strict_verified(src: &Path, dst: &Path) -> Result<(u64, usize), String> {
+/// Strictly copies a directory tree with full SHA-256 verification and records a snapshot per file.
+fn copy_dir_strict_verified(
+    root: &Path,
+    dst: &Path,
+    src: &Path,
+    snapshot: &mut std::collections::HashMap<String, (u64, String, Option<std::time::SystemTime>)>,
+) -> Result<(u64, usize), String> {
     fs::create_dir_all(dst)
         .map_err(|e| format!("Не удалось создать папку {}: {}", dst.display(), e))?;
     let mut total_bytes = 0u64;
@@ -382,16 +403,67 @@ fn copy_dir_strict_verified(src: &Path, dst: &Path) -> Result<(u64, usize), Stri
         }
         let target = dst.join(entry.file_name());
         if meta.is_dir() {
-            let (b, c) = copy_dir_strict_verified(&entry_path, &target)?;
+            let (b, c) = copy_dir_strict_verified(root, &target, &entry_path, snapshot)?;
             total_bytes += b;
             count += c;
         } else if meta.is_file() {
-            let copied = copy_file_verified(&entry_path, &target)?;
+            let (copied, hash, mtime) = copy_file_verified(&entry_path, &target)?;
+            let rel = entry_path
+                .strip_prefix(root)
+                .unwrap_or(&entry_path)
+                .to_string_lossy()
+                .to_lowercase();
+            snapshot.insert(rel, (copied, hash, mtime));
             total_bytes += copied;
             count += 1;
         }
     }
     Ok((total_bytes, count))
+}
+
+fn verify_dir_matches_snapshot(
+    root: &Path,
+    dir: &Path,
+    snapshot: &std::collections::HashMap<String, (u64, String, Option<std::time::SystemTime>)>,
+    expected_bytes: u64,
+    expected_files: usize,
+) -> Result<(), String> {
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(curr) = stack.pop() {
+        let entries = fs::read_dir(&curr)
+            .map_err(|e| format!("Не удалось проверить {}: {}", curr.display(), e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let p = entry.path();
+            let meta = fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
+            if safety::is_link_or_reparse(&meta) {
+                return Err(format!("Найдена ссылка внутри {}: {}", curr.display(), p.display()));
+            }
+            if meta.is_dir() {
+                stack.push(p);
+            } else if meta.is_file() {
+                let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().to_lowercase();
+                let Some((sz, exp_hash, exp_mtime)) = snapshot.get(&rel) else {
+                    return Err("Во время переноса в папке появился новый файл — операция отменена.".to_string());
+                };
+                if meta.len() != *sz || meta.modified().ok() != *exp_mtime {
+                    return Err("Один из файлов в папке изменился во время переноса — операция отменена.".to_string());
+                }
+                let curr_hash = hash_file(&p)?;
+                if &curr_hash != exp_hash {
+                    return Err("Содержимое файла в папке изменилось во время переноса — операция отменена.".to_string());
+                }
+                bytes += meta.len();
+                files += 1;
+            }
+        }
+    }
+    if bytes != expected_bytes || files != expected_files {
+        return Err("Состав папки изменился во время переноса — исходная папка сохранена.".to_string());
+    }
+    Ok(())
 }
 
 /// Strictly copies a directory tree: refuses symlinks/reparse points and propagates EVERY I/O error.
@@ -435,30 +507,6 @@ pub fn copy_dir_strict(src: &Path, dst: &Path) -> Result<(u64, usize), String> {
         }
     }
     Ok((total_bytes, count))
-}
-
-fn verify_dir_counts(dir: &Path) -> Result<(u64, usize), String> {
-    let mut bytes = 0u64;
-    let mut files = 0usize;
-    let entries = fs::read_dir(dir)
-        .map_err(|e| format!("Не удалось проверить {}: {}", dir.display(), e))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let p = entry.path();
-        let meta = fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
-        if safety::is_link_or_reparse(&meta) {
-            return Err(format!("Найдена ссылка внутри {}: {}", dir.display(), p.display()));
-        }
-        if meta.is_dir() {
-            let (b, f) = verify_dir_counts(&p)?;
-            bytes += b;
-            files += f;
-        } else if meta.is_file() {
-            bytes += meta.len();
-            files += 1;
-        }
-    }
-    Ok((bytes, files))
 }
 
 fn avoid_overwrite(original: &Path) -> PathBuf {

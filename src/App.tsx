@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ShieldAlert, Upload } from "lucide-react";
 import { api } from "./api";
 import { Sidebar } from "./components/Sidebar";
@@ -109,7 +110,11 @@ function MainShell() {
     setAdminPrompt(null);
     try {
       await api.relaunchAsAdmin();
-      showToast("Открывается новое окно Atlas с правами администратора…");
+      showToast("Открывается окно Atlas с правами администратора…");
+      // Close the current non-elevated instance so two Atlas windows never share data/ concurrently.
+      window.setTimeout(() => {
+        void getCurrentWindow().close();
+      }, 450);
     } catch (e) {
       showToast(String(e));
     }
