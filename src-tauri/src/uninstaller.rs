@@ -13,13 +13,24 @@ use uuid::Uuid;
 
 #[cfg(windows)]
 use winreg::{
-    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY},
+    enums::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+        KEY_WRITE,
+    },
     RegKey,
 };
 
 const UNINSTALL_PATH: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
 pub fn list_installed_programs() -> Vec<InstalledProgram> {
+    let mut programs = list_win32_programs();
+    let store = list_store_programs();
+    programs.extend(store);
+    programs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    programs
+}
+
+pub fn list_win32_programs() -> Vec<InstalledProgram> {
     let mut programs = Vec::new();
     let mut seen = HashSet::new();
 
@@ -105,11 +116,30 @@ pub fn list_installed_programs() -> Vec<InstalledProgram> {
                     .ok()
                     .map(|s| format_install_date(s.trim()))
                     .filter(|s| !s.is_empty());
-                let install_location: Option<String> = sub
+                let raw_install_location: Option<String> = sub
                     .get_value::<String, _>("InstallLocation")
                     .ok()
                     .map(|s| s.trim().trim_matches('"').to_string())
-                    .filter(|s| !s.is_empty() && Path::new(s).exists());
+                    .filter(|s| !s.is_empty());
+                let install_loc_missing = raw_install_location
+                    .as_deref()
+                    .map(|p| !Path::new(p).exists())
+                    .unwrap_or(false);
+                let install_location = raw_install_location.filter(|s| Path::new(s).exists());
+
+                let uninst_missing = uninstall_string
+                    .as_deref()
+                    .map(is_direct_uninstaller_missing)
+                    .unwrap_or(false);
+
+                // Detect "ghost" entries whose recorded install folder AND uninstaller executable no longer exist
+                let is_ghost = uninst_missing && (install_loc_missing || install_location.is_none());
+                let ghost_reason = if is_ghost {
+                    Some("Папка программы и файл удаления уже отсутствуют на диске".to_string())
+                } else {
+                    None
+                };
+
                 let display_icon: Option<String> = sub
                     .get_value::<String, _>("DisplayIcon")
                     .ok()
@@ -130,13 +160,140 @@ pub fn list_installed_programs() -> Vec<InstalledProgram> {
                     registry_key: format!("{}\\{}", UNINSTALL_PATH, sub_name),
                     registry_hive: hive_label.to_string(),
                     display_icon,
+                    is_store_app: false,
+                    store_package_full_name: None,
+                    is_ghost,
+                    ghost_reason,
                 });
             }
         }
     }
 
-    programs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     programs
+}
+
+pub fn list_store_programs() -> Vec<InstalledProgram> {
+    let mut programs = Vec::new();
+    #[cfg(windows)]
+    {
+        let script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try {
+  $pkgs = Get-AppxPackage -ErrorAction Stop | Where-Object {
+    -not $_.IsFramework -and -not $_.NonRemovable -and $_.SignatureKind -ne 'System'
+  }
+  $items = foreach ($p in $pkgs) {
+    $displayName = $p.Name
+    $publisherName = $p.Publisher
+    if ($p.InstallLocation -and (Test-Path (Join-Path $p.InstallLocation 'AppxManifest.xml'))) {
+      try {
+        [xml]$xml = Get-Content (Join-Path $p.InstallLocation 'AppxManifest.xml') -Encoding UTF8 -ErrorAction Stop
+        $dn = [string]$xml.Package.Properties.DisplayName
+        $pdn = [string]$xml.Package.Properties.PublisherDisplayName
+        if ($dn -and -not $dn.StartsWith('ms-resource:')) { $displayName = $dn }
+        if ($pdn -and -not $pdn.StartsWith('ms-resource:')) { $publisherName = $pdn }
+      } catch {}
+    }
+    [PSCustomObject]@{
+      name = [string]$displayName
+      packageFullName = [string]$p.PackageFullName
+      publisher = [string]$publisherName
+      version = [string]$p.Version
+      installLocation = [string]$p.InstallLocation
+    }
+  }
+  @($items) | ConvertTo-Json -Compress
+} catch {
+  '[]'
+}
+"#;
+        let output = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .output();
+        if let Ok(out) = output {
+            if let Ok(arr) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) {
+                for v in arr {
+                    let pkg_full = v
+                        .get("packageFullName")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if pkg_full.is_empty() {
+                        continue;
+                    }
+                    let raw_name = v
+                        .get("name")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let name = if raw_name.is_empty() {
+                        pkg_full.clone()
+                    } else {
+                        clean_store_name(raw_name)
+                    };
+                    let install_location = v
+                        .get("installLocation")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty() && Path::new(s).exists());
+                    let publisher = v
+                        .get("publisher")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    let version = v
+                        .get("version")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+
+                    programs.push(InstalledProgram {
+                        id: format!("APPX:{}", pkg_full),
+                        name,
+                        publisher,
+                        version,
+                        install_date: None,
+                        install_location,
+                        uninstall_string: None,
+                        quiet_uninstall_string: None,
+                        estimated_size_bytes: 0,
+                        registry_key: pkg_full.clone(),
+                        registry_hive: "APPX".to_string(),
+                        display_icon: None,
+                        is_store_app: true,
+                        store_package_full_name: Some(pkg_full),
+                        is_ghost: false,
+                        ghost_reason: None,
+                    });
+                }
+            }
+        }
+    }
+    programs
+}
+
+fn clean_store_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(last) = trimmed.rsplit('.').next() {
+        if trimmed.matches('.').count() >= 2 && last.len() >= 3 {
+            return last.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn is_direct_uninstaller_missing(cmd_str: &str) -> bool {
+    let (exe, _) = split_command_line(cmd_str);
+    let exe_clean = exe.trim().trim_matches('"');
+    let lower = exe_clean.to_ascii_lowercase();
+    if lower.contains("msiexec") || lower.contains("rundll32") || lower.contains("cmd.exe") {
+        return false;
+    }
+    if lower.ends_with(".exe") && (exe_clean.contains('\\') || exe_clean.contains('/')) {
+        return !Path::new(exe_clean).exists();
+    }
+    false
 }
 
 pub fn inspect_program(program: &InstalledProgram) -> ProgramDetail {
@@ -181,7 +338,7 @@ pub fn find_leftover_candidates(program: &InstalledProgram) -> Vec<LeftoverCandi
     // 1. Install directory if present
     if let Some(loc) = &program.install_location {
         let p = Path::new(loc);
-        if p.exists() && is_specific_install_dir(p) {
+        if p.exists() && is_specific_install_dir(p) && !program.is_store_app {
             let key = p.to_string_lossy().to_lowercase();
             if seen_paths.insert(key) {
                 let (sz, _) = dir_size_and_count(p);
@@ -195,7 +352,7 @@ pub fn find_leftover_candidates(program: &InstalledProgram) -> Vec<LeftoverCandi
                         .unwrap_or_else(|| loc.clone()),
                     size_bytes: sz,
                     reason: format!(
-                        "Папка установки, указанная в реестре для «{}»",
+                        "Папка установки, указанная для «{}»",
                         program.name
                     ),
                     confidence: "high".to_string(),
@@ -206,6 +363,43 @@ pub fn find_leftover_candidates(program: &InstalledProgram) -> Vec<LeftoverCandi
                 });
             }
         }
+    }
+
+    // For Microsoft Store apps, check Packages\<PackageFamilyName>
+    if program.is_store_app {
+        if let (Some(pkg_full), Ok(local)) = (&program.store_package_full_name, std::env::var("LOCALAPPDATA")) {
+            let packages_dir = PathBuf::from(local).join("Packages");
+            let prefix = pkg_full
+                .split('_')
+                .next()
+                .unwrap_or("")
+                .to_lowercase();
+            if !prefix.is_empty() {
+                if let Ok(rd) = fs::read_dir(&packages_dir) {
+                    for entry in rd.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if name.to_lowercase().starts_with(&format!("{}_", prefix)) {
+                            let full = entry.path().to_string_lossy().to_string();
+                            let (sz, _) = dir_size_and_count(&entry.path());
+                            candidates.push(LeftoverCandidate {
+                                id: Uuid::new_v4().to_string(),
+                                kind: "folder".to_string(),
+                                path: full.clone(),
+                                name,
+                                size_bytes: sz,
+                                reason: "Папка данных приложения Microsoft Store (удаляется вместе с приложением)".to_string(),
+                                confidence: "high".to_string(),
+                                category: "data".to_string(),
+                                suggested_backup: sz > 0,
+                                is_dir: true,
+                                drive: extract_drive(&full),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        return candidates;
     }
 
     // Build safe search tokens from app name and publisher
@@ -305,25 +499,30 @@ pub fn find_leftover_candidates(program: &InstalledProgram) -> Vec<LeftoverCandi
         }
     }
 
-    // Add registry entry reference
-    candidates.push(LeftoverCandidate {
-        id: Uuid::new_v4().to_string(),
-        kind: "registry".to_string(),
-        path: format!("{}\\{}", program.registry_hive, program.registry_key),
-        name: program
-            .registry_key
-            .rsplit('\\')
-            .next()
-            .unwrap_or(&program.registry_key)
-            .to_string(),
-        size_bytes: 0,
-        reason: "Запись о программе в ветке удаления Windows".to_string(),
-        confidence: "high".to_string(),
-        category: "registry".to_string(),
-        suggested_backup: false,
-        is_dir: false,
-        drive: None,
-    });
+    if !program.registry_key.is_empty() {
+        candidates.push(LeftoverCandidate {
+            id: Uuid::new_v4().to_string(),
+            kind: "registry".to_string(),
+            path: format!("{}\\{}", program.registry_hive, program.registry_key),
+            name: program
+                .registry_key
+                .rsplit('\\')
+                .next()
+                .unwrap_or(&program.registry_key)
+                .to_string(),
+            size_bytes: 0,
+            reason: if program.is_ghost {
+                "Зависшая запись программы в списке Windows (призрак)".to_string()
+            } else {
+                "Запись о программе в списке удаления Windows".to_string()
+            },
+            confidence: "high".to_string(),
+            category: "registry".to_string(),
+            suggested_backup: false,
+            is_dir: false,
+            drive: None,
+        });
+    }
 
     candidates.sort_by(|a, b| {
         conf_rank(&b.confidence)
@@ -359,14 +558,13 @@ pub fn resolve_dropped_path(dropped_path: &str) -> DropMatchResult {
 
     let programs = list_installed_programs();
     let probe = resolved.as_deref().unwrap_or(dropped_path);
-    let probe_stem = Path::new(probe)
+    let probe_path = Path::new(probe);
+    let probe_stem = probe_path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     let probe_norm = normalize_token(&probe_stem);
 
-    // 1. Try install location match using proper path component comparison
-    let probe_path = Path::new(probe);
     let matched = programs
         .iter()
         .find(|prog| {
@@ -385,17 +583,14 @@ pub fn resolve_dropped_path(dropped_path: &str) -> DropMatchResult {
             false
         })
         .cloned()
-        // 2. Fallback to name token match
         .or_else(|| {
             if probe_norm.len() < 3 {
                 return None;
             }
-            programs
-                .into_iter()
-                .find(|prog| {
-                    let pn = normalize_token(&prog.name);
-                    pn == probe_norm || pn.contains(&probe_norm) || probe_norm.contains(&pn)
-                })
+            programs.into_iter().find(|prog| {
+                let pn = normalize_token(&prog.name);
+                pn == probe_norm || pn.contains(&probe_norm) || probe_norm.contains(&pn)
+            })
         });
 
     if let Some(prog) = matched {
@@ -408,8 +603,7 @@ pub fn resolve_dropped_path(dropped_path: &str) -> DropMatchResult {
         };
     }
 
-    // No registry match — still offer best-effort folder scan (e.g. portable app)
-    let fallback_name = Path::new(probe)
+    let fallback_name = probe_path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "Приложение".to_string());
@@ -419,7 +613,7 @@ pub fn resolve_dropped_path(dropped_path: &str) -> DropMatchResult {
         publisher: None,
         version: None,
         install_date: None,
-        install_location: Path::new(probe)
+        install_location: probe_path
             .parent()
             .filter(|dir| is_specific_install_dir(dir))
             .map(|d| d.to_string_lossy().to_string()),
@@ -429,6 +623,10 @@ pub fn resolve_dropped_path(dropped_path: &str) -> DropMatchResult {
         registry_key: String::new(),
         registry_hive: String::new(),
         display_icon: None,
+        is_store_app: false,
+        store_package_full_name: None,
+        is_ghost: false,
+        ghost_reason: None,
     };
     let mut fallback = find_leftover_candidates(&fake);
     fallback.retain(|c| c.kind != "registry");
@@ -438,22 +636,26 @@ pub fn resolve_dropped_path(dropped_path: &str) -> DropMatchResult {
         resolved_path: resolved,
         matched_program: None,
         fallback_candidates: fallback,
-        note: "Точной записи в реестре не найдено — Atlas показал вероятные папки на диске."
+        note: "Точной записи в списке Windows не найдено — Atlas показал вероятные папки на диске."
             .to_string(),
     }
 }
 
-/// Re-reads the installed program record from Windows Registry by `program_id`
-/// so command execution never trusts arbitrary strings sent from the WebView.
+/// Re-reads the installed program record from Windows by `program_id`
+/// so command execution never trusts arbitrary strings sent from the UI.
 pub fn run_native_uninstaller_by_id(
     paths: &PortablePaths,
     program_id: &str,
 ) -> Result<UninstallOutcome, String> {
-    let programs = list_installed_programs();
+    if let Some(pkg_full) = program_id.strip_prefix("APPX:") {
+        return uninstall_store_app(paths, pkg_full);
+    }
+
+    let programs = list_win32_programs();
     let program = programs
         .into_iter()
         .find(|p| p.id == program_id)
-        .ok_or_else(|| "Программа не найдена в реестре Windows (возможно, уже удалена)".to_string())?;
+        .ok_or_else(|| "Программа не найдена в списке Windows (возможно, уже удалена)".to_string())?;
 
     let cmd_str = program
         .uninstall_string
@@ -478,15 +680,15 @@ pub fn run_native_uninstaller_by_id(
 
     let status = cmd
         .status()
-        .map_err(|e| format!("Не удалось запустить деинсталлятор ({}): {}", exe, e))?;
+        .map_err(|e| format!("Не удалось запустить удаление ({}): {}", exe, e))?;
 
     let code = status.code();
-    let still_installed = list_installed_programs().iter().any(|p| p.id == program_id);
+    let still_installed = list_win32_programs().iter().any(|p| p.id == program_id);
     let (outcome_status, msg, log_status) = match code {
         Some(0) => (
             "completed",
             if still_installed {
-                "Деинсталлятор завершился, но запись ещё остаётся в реестре".to_string()
+                "Удаление завершилось, но запись ещё остаётся в списке Windows".to_string()
             } else {
                 "Штатное удаление завершено успешно".to_string()
             },
@@ -504,10 +706,7 @@ pub fn run_native_uninstaller_by_id(
         ),
         _ => (
             "failed",
-            format!(
-                "Деинсталлятор завершился с кодом {}",
-                code.unwrap_or(-1)
-            ),
+            format!("Удаление завершилось с кодом {}", code.unwrap_or(-1)),
             "warning",
         ),
     };
@@ -528,6 +727,134 @@ pub fn run_native_uninstaller_by_id(
         message: msg,
         program_still_installed: still_installed,
     })
+}
+
+fn uninstall_store_app(paths: &PortablePaths, pkg_full: &str) -> Result<UninstallOutcome, String> {
+    let store_apps = list_store_programs();
+    let Some(app) = store_apps
+        .into_iter()
+        .find(|a| a.store_package_full_name.as_deref() == Some(pkg_full))
+    else {
+        return Err("Приложение Microsoft Store не найдено (возможно, уже удалено)".to_string());
+    };
+
+    #[cfg(windows)]
+    {
+        let payload = serde_json::to_string(&pkg_full).map_err(|e| e.to_string())?;
+        let script = r#"
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$pkg = ([Console]::In.ReadToEnd()) | ConvertFrom-Json
+try {
+  Remove-AppxPackage -Package $pkg -ErrorAction Stop
+  Write-Output 'OK'
+} catch {
+  Write-Output ("ERR:" + $_.Exception.Message)
+}
+"#;
+        let mut child = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Не удалось запустить удаление приложения Store: {}", e))?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(payload.as_bytes());
+        }
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if text == "OK" {
+            let _ = journal::append(
+                paths,
+                "uninstall",
+                "Удалено приложение Microsoft Store",
+                "ok",
+                Some(&app.name),
+                pkg_full,
+                0,
+            );
+            return Ok(UninstallOutcome {
+                status: "completed".to_string(),
+                exit_code: Some(0),
+                message: format!("Приложение «{}» удалено", app.name),
+                program_still_installed: false,
+            });
+        }
+        let err_msg = text.strip_prefix("ERR:").unwrap_or(&text).to_string();
+        let _ = journal::append(
+            paths,
+            "uninstall",
+            "Ошибка удаления приложения Store",
+            "error",
+            Some(&app.name),
+            &err_msg,
+            0,
+        );
+        return Err(format!("Не удалось удалить приложение Store: {}", err_msg));
+    }
+
+    #[cfg(not(windows))]
+    Err("Доступно только в Windows".to_string())
+}
+
+pub fn remove_ghost_program(paths: &PortablePaths, program_id: &str) -> Result<String, String> {
+    let programs = list_win32_programs();
+    let Some(program) = programs.into_iter().find(|p| p.id == program_id) else {
+        return Err("Запись не найдена в списке Windows".to_string());
+    };
+    if !program.is_ghost {
+        return Err("Эта программа не является «призраком» — сначала используйте обычное удаление".to_string());
+    }
+
+    #[cfg(windows)]
+    {
+        let (hive, flags) = match program.registry_hive.as_str() {
+            "HKLM" => (RegKey::predef(HKEY_LOCAL_MACHINE), KEY_WRITE | KEY_WOW64_64KEY),
+            "HKLM32" => (RegKey::predef(HKEY_LOCAL_MACHINE), KEY_WRITE | KEY_WOW64_32KEY),
+            "HKCU" => (RegKey::predef(HKEY_CURRENT_USER), KEY_WRITE),
+            _ => return Err("Неподдерживаемая ветка списка программ".to_string()),
+        };
+
+        let sub_name = program
+            .registry_key
+            .rsplit('\\')
+            .next()
+            .ok_or_else(|| "Некорректный ключ программы".to_string())?;
+
+        let parent = hive.open_subkey_with_flags(UNINSTALL_PATH, flags).map_err(|e| {
+            if e.raw_os_error() == Some(5) || e.kind() == std::io::ErrorKind::PermissionDenied {
+                "ADMIN_REQUIRED:Для удаления системной записи-призрака нужны права администратора."
+                    .to_string()
+            } else {
+                format!("Не удалось открыть список программ Windows: {}", e)
+            }
+        })?;
+
+        parent.delete_subkey_all(sub_name).map_err(|e| {
+            if e.raw_os_error() == Some(5) || e.kind() == std::io::ErrorKind::PermissionDenied {
+                "ADMIN_REQUIRED:Для удаления системной записи-призрака нужны права администратора."
+                    .to_string()
+            } else {
+                format!("Не удалось убрать запись-призрак: {}", e)
+            }
+        })?;
+
+        let _ = journal::append(
+            paths,
+            "uninstall",
+            "Убрана запись-призрак",
+            "ok",
+            Some(&program.name),
+            "Запись ссылалась на отсутствующие файлы программы",
+            0,
+        );
+        return Ok(format!("Запись-призрак «{}» убрана из списка Windows", program.name));
+    }
+
+    #[cfg(not(windows))]
+    Err("Доступно только в Windows".to_string())
 }
 
 /// Resolves a batch of `.lnk` files to their target paths via one safe PowerShell COM call.
@@ -591,7 +918,6 @@ fn split_command_line(cmd: &str) -> (String, String) {
         }
     }
     if let Some(idx) = trimmed.find(' ') {
-        // Check if path before space already exists as exe
         let lower = trimmed.to_lowercase();
         if let Some(exe_pos) = lower.find(".exe ") {
             return (
@@ -608,16 +934,13 @@ fn split_command_line(cmd: &str) -> (String, String) {
 }
 
 fn build_match_tokens(name: &str, publisher: Option<&str>) -> Vec<(String, String, bool)> {
-    // Returns (normalized_token, display_token, is_primary)
     let mut out = Vec::new();
     let cleaned_name = strip_version_noise(name);
-    // First token is the full cleaned app name (eligible for `high` confidence exact match)
     let norm_full = normalize_token(&cleaned_name);
     if norm_full.len() >= 3 {
         out.push((norm_full, cleaned_name.clone(), true));
     }
 
-    // Individual meaningful words (>= 4 chars, excluding generic words)
     let stop_words: HashSet<&str> = [
         "app", "software", "desktop", "windows", "win64", "win32", "x64", "x86", "setup",
         "installer", "update", "updater", "client", "launcher", "player", "viewer", "studio",
@@ -631,7 +954,6 @@ fn build_match_tokens(name: &str, publisher: Option<&str>) -> Vec<(String, Strin
     for word in cleaned_name.split(|c: char| !c.is_alphanumeric()) {
         let w = word.trim();
         let wn = normalize_token(w);
-        // Individual words are secondary (at most `medium`) so they never auto-select another app's folder!
         if wn.len() >= 4 && !stop_words.contains(wn.as_str()) && !out.iter().any(|x| x.0 == wn) {
             out.push((wn, w.to_string(), false));
         }

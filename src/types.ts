@@ -73,6 +73,10 @@ export interface InstalledProgram {
   registryKey: string;
   registryHive: string;
   displayIcon: string | null;
+  isStoreApp: boolean;
+  storePackageFullName: string | null;
+  isGhost: boolean;
+  ghostReason: string | null;
 }
 
 export interface LeftoverCandidate {
@@ -203,6 +207,10 @@ export interface StartupEntry {
   sourceType: "registry" | "folder";
   enabled: boolean;
   targetPath: string | null;
+  registryHive: string | null;
+  registrySubkey: string | null;
+  valueName: string;
+  canToggle: boolean;
 }
 
 export interface DriverIssue {
@@ -224,12 +232,55 @@ export interface DriverCheckResult {
   warning: string | null;
 }
 
+export interface DriverUpdateInfo {
+  id: string;
+  title: string;
+  driverClass: string | null;
+  driverModel: string | null;
+  driverProvider: string | null;
+  driverVerDate: string | null;
+  sizeBytes: number;
+  rebootRequired: boolean;
+}
+
+export interface DriverUpdatesSearchResult {
+  checkedAt: string;
+  updates: DriverUpdateInfo[];
+  warning: string | null;
+}
+
+export interface DriverUpdateInstallResult {
+  installed: number;
+  failed: number;
+  rebootRequired: boolean;
+  messages: string[];
+}
+
+export interface SmartScanSummary {
+  tempCacheCount: number;
+  tempCacheBytes: number;
+  appCacheCount: number;
+  appCacheBytes: number;
+  installersCount: number;
+  installersBytes: number;
+  shortcutsCount: number;
+  shortcutsBytes: number;
+  driverIssueCount: number;
+  durationMs: number;
+  tempCacheResult: ScanResult;
+  appCacheResult: ScanResult;
+  installersResult: ScanResult;
+  shortcutsResult: ScanResult;
+  driverResult: DriverCheckResult;
+}
+
 export interface OverviewStats {
   drives: DriveInfo[];
   portable: PortableInfo;
   startupCount: number;
   programCount: number;
   lastJournal: JournalEntry[];
+  isAdmin: boolean;
 }
 
 export type SectionId =

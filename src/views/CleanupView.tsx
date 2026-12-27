@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   FolderOpen,
   FolderSearch,
@@ -11,30 +11,62 @@ import { formatBytes, formatDate } from "../utils/format";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import type { CleanupItem, ScanResult } from "../types";
 
-type TabId = "temp_cache" | "installers" | "duplicates" | "large" | "shortcuts" | "queue";
+export type CleanupTabId =
+  | "temp_cache"
+  | "app_caches"
+  | "installers"
+  | "duplicates"
+  | "large"
+  | "shortcuts"
+  | "queue";
 
 interface CleanupViewProps {
+  initialTab?: CleanupTabId;
+  prefilledResults?: Partial<Record<CleanupTabId, ScanResult>>;
   queue: Map<string, CleanupItem>;
   onQueueChange: (next: Map<string, CleanupItem>) => void;
   onChanged: () => void;
+  onError: (err: unknown) => void;
   onToast: (msg: string) => void;
 }
 
-export function CleanupView({ queue, onQueueChange, onChanged, onToast }: CleanupViewProps) {
-  const [tab, setTab] = useState<TabId>("temp_cache");
-  const [results, setResults] = useState<Partial<Record<TabId, ScanResult>>>({});
-  const [scanning, setScanning] = useState<TabId | null>(null);
+export function CleanupView({
+  initialTab,
+  prefilledResults,
+  queue,
+  onQueueChange,
+  onChanged,
+  onError,
+  onToast,
+}: CleanupViewProps) {
+  const [tab, setTab] = useState<CleanupTabId>(initialTab ?? "temp_cache");
+  const [results, setResults] = useState<Partial<Record<CleanupTabId, ScanResult>>>(
+    prefilledResults ?? {},
+  );
+  const [scanning, setScanning] = useState<CleanupTabId | null>(null);
   const [searchRoot, setSearchRoot] = useState<string>("");
   const [minLargeMb, setMinLargeMb] = useState<number>(250);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [mode, setMode] = useState<"quarantine" | "delete">("quarantine");
 
-  const runScan = async (target: TabId) => {
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (prefilledResults) {
+      setResults((prev) => ({ ...prev, ...prefilledResults }));
+    }
+  }, [prefilledResults]);
+
+  const runScan = async (target: CleanupTabId) => {
     setScanning(target);
     try {
       let res: ScanResult;
       if (target === "temp_cache") {
         res = await api.scanTempCaches();
+      } else if (target === "app_caches") {
+        res = await api.scanAppCaches();
       } else if (target === "installers") {
         res = await api.scanInstallers();
       } else if (target === "shortcuts") {
@@ -62,7 +94,7 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
       setResults((prev) => ({ ...prev, [target]: res }));
       onToast(`Найдено: ${res.items.length} · Можно освободить: ${formatBytes(res.totalReclaimableBytes)}`);
     } catch (e) {
-      onToast(`Ошибка сканирования: ${String(e)}`);
+      onError(e);
     } finally {
       setScanning(null);
     }
@@ -102,7 +134,6 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
     setConfirmOpen(false);
     if (queueItems.length === 0) return;
 
-    // Duplicate safety check: never silently remove ALL copies in a duplicate group.
     const dupGroups = new Map<string, number>();
     const dupResult = results.duplicates;
     if (dupResult) {
@@ -134,14 +165,13 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
         })),
       });
       const succeededSet = new Set(res.succeededPaths);
-      // Remove only succeeded items from queue so failed items stay visible for retry/review.
       const nextQueue = new Map(queue);
       for (const p of succeededSet) nextQueue.delete(p);
       onQueueChange(nextQueue);
 
       setResults((prev) => {
         const copy = { ...prev };
-        for (const k of Object.keys(copy) as TabId[]) {
+        for (const k of Object.keys(copy) as CleanupTabId[]) {
           const r = copy[k];
           if (r && succeededSet.size > 0) {
             copy[k] = {
@@ -161,12 +191,16 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
       }
       if (res.failed > 0) {
         const firstErr = res.failedItems[0]?.error ?? res.errors[0] ?? "";
-        parts.push(`ошибок: ${res.failed}${firstErr ? ` (${firstErr})` : ""}`);
+        if (firstErr.startsWith("ADMIN_REQUIRED:")) {
+          onError(firstErr);
+        } else {
+          parts.push(`ошибок: ${res.failed}${firstErr ? ` (${firstErr})` : ""}`);
+        }
       }
       onToast(parts.join(" · "));
       onChanged();
     } catch (e) {
-      onToast(`Ошибка очистки: ${String(e)}`);
+      onError(e);
     }
   };
 
@@ -193,12 +227,12 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
       </header>
 
       <div className="page-body scroller" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        {/* Category tabs */}
         <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
           <div className="tabs">
             {(
               [
-                ["temp_cache", "Временные и кэш"],
+                ["temp_cache", "Временные файлы"],
+                ["app_caches", "Кэши программ"],
                 ["installers", "Старые установщики"],
                 ["duplicates", "Дубликаты"],
                 ["large", "Крупные файлы"],
@@ -218,7 +252,21 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
           </div>
         </div>
 
-        {/* Scanner controls bar */}
+        {tab === "app_caches" && (
+          <div
+            className="card"
+            style={{
+              padding: "10px 14px",
+              fontSize: 12.5,
+              color: "var(--ok)",
+              borderColor: "color-mix(in srgb, var(--ok) 35%, transparent)",
+            }}
+          >
+            Telegram, Discord, Steam, Chrome, Edge, Brave, Firefox: очищаются только временные папки
+            кэша. Переписки, пароли, входы и сохранения игр не затрагиваются.
+          </div>
+        )}
+
         {tab !== "queue" && (
           <div
             className="card"
@@ -276,7 +324,7 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
                   onClick={() =>
                     addAllCurrent(
                       currentResult.items,
-                      tab === "temp_cache" || tab === "duplicates",
+                      tab === "temp_cache" || tab === "app_caches" || tab === "duplicates",
                     )
                   }
                 >
@@ -296,7 +344,6 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
           </div>
         )}
 
-        {/* Queue tab */}
         {tab === "queue" ? (
           queueItems.length === 0 ? (
             <div className="card empty-state">
@@ -395,7 +442,7 @@ export function CleanupView({ queue, onQueueChange, onChanged, onToast }: Cleanu
       <ConfirmDialog
         open={confirmOpen}
         title="Подтвердите очистку"
-        description="Проверьте список файлов, причины и фактический объём, который освободится."
+        description="Проверьте список файлов, причины и оценку места."
         items={queueItems.map((i) => ({
           name: i.name,
           path: i.path,

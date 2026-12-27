@@ -205,11 +205,11 @@ fn build_node(
             if other_size > 0 {
                 children.push(TreemapNode {
                     name: format!("Прочее ({})", rest.len()),
-                    path: path_str.clone(),
+                    path: format!("__other__:{}", path_str),
                     size_bytes: other_size,
                     is_dir: true,
                     item_count: other_count,
-                    children: Vec::new(),
+                    children: rest,
                 });
             }
         }

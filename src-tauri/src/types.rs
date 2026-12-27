@@ -101,8 +101,16 @@ pub struct InstalledProgram {
     pub quiet_uninstall_string: Option<String>,
     pub estimated_size_bytes: u64,
     pub registry_key: String,
-    pub registry_hive: String, // "HKLM" | "HKLM32" | "HKCU"
+    pub registry_hive: String, // "HKLM" | "HKLM32" | "HKCU" | "APPX"
     pub display_icon: Option<String>,
+    #[serde(default)]
+    pub is_store_app: bool,
+    #[serde(default)]
+    pub store_package_full_name: Option<String>,
+    #[serde(default)]
+    pub is_ghost: bool,
+    #[serde(default)]
+    pub ghost_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,6 +271,14 @@ pub struct StartupEntry {
     pub source_type: String, // "registry" | "folder"
     pub enabled: bool,
     pub target_path: Option<String>,
+    #[serde(default)]
+    pub registry_hive: Option<String>,
+    #[serde(default)]
+    pub registry_subkey: Option<String>,
+    #[serde(default)]
+    pub value_name: String,
+    #[serde(default)]
+    pub can_toggle: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,10 +306,61 @@ pub struct DriverCheckResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DriverUpdateInfo {
+    pub id: String,
+    pub title: String,
+    pub driver_class: Option<String>,
+    pub driver_model: Option<String>,
+    pub driver_provider: Option<String>,
+    pub driver_ver_date: Option<String>,
+    pub size_bytes: u64,
+    pub reboot_required: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriverUpdatesSearchResult {
+    pub checked_at: String,
+    pub updates: Vec<DriverUpdateInfo>,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriverUpdateInstallResult {
+    pub installed: usize,
+    pub failed: usize,
+    pub reboot_required: bool,
+    pub messages: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartScanSummary {
+    pub temp_cache_count: usize,
+    pub temp_cache_bytes: u64,
+    pub app_cache_count: usize,
+    pub app_cache_bytes: u64,
+    pub installers_count: usize,
+    pub installers_bytes: u64,
+    pub shortcuts_count: usize,
+    pub shortcuts_bytes: u64,
+    pub driver_issue_count: usize,
+    pub duration_ms: u64,
+    pub temp_cache_result: ScanResult,
+    pub app_cache_result: ScanResult,
+    pub installers_result: ScanResult,
+    pub shortcuts_result: ScanResult,
+    pub driver_result: DriverCheckResult,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OverviewStats {
     pub drives: Vec<DriveInfo>,
     pub portable: PortableInfo,
     pub startup_count: usize,
     pub program_count: usize,
     pub last_journal: Vec<JournalEntry>,
+    pub is_admin: bool,
 }

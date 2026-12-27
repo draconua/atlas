@@ -3,9 +3,15 @@ import { FolderOpen, RefreshCw, Search } from "lucide-react";
 import { api } from "../api";
 import type { StartupEntry } from "../types";
 
-export function StartupView() {
+interface StartupViewProps {
+  onError: (err: unknown) => void;
+  onToast: (msg: string) => void;
+}
+
+export function StartupView({ onError, onToast }: StartupViewProps) {
   const [entries, setEntries] = useState<StartupEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<"all" | "user" | "system">("all");
 
@@ -14,6 +20,8 @@ export function StartupView() {
     try {
       const data = await api.listStartup();
       setEntries(data);
+    } catch (e) {
+      onError(e);
     } finally {
       setLoading(false);
     }
@@ -22,6 +30,27 @@ export function StartupView() {
   useEffect(() => {
     void load();
   }, []);
+
+  const handleToggle = async (entry: StartupEntry) => {
+    if (!entry.canToggle) return;
+    setTogglingId(entry.id);
+    const nextEnabled = !entry.enabled;
+    try {
+      await api.setStartupEnabled(entry.id, nextEnabled);
+      setEntries((prev) =>
+        prev.map((e) => (e.id === entry.id ? { ...e, enabled: nextEnabled } : e)),
+      );
+      onToast(
+        nextEnabled
+          ? `«${entry.name}» снова включено в автозагрузке`
+          : `«${entry.name}» отключено в автозагрузке (можно вернуть в любой момент)`,
+      );
+    } catch (e) {
+      onError(e);
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -42,7 +71,7 @@ export function StartupView() {
         <div>
           <h1 className="page-title">Автозагрузка</h1>
           <p className="page-subtitle">
-            Программы и скрипты, которые запускаются вместе с Windows. Atlas показывает источник и состояние.
+            Выключайте и включайте программы одним переключателем — безопасно и обратимо, как в Диспетчере задач Windows.
           </p>
         </div>
         <button type="button" className="btn btn-primary" onClick={load} disabled={loading}>
@@ -101,8 +130,24 @@ export function StartupView() {
           ) : (
             filtered.map((entry) => (
               <div key={entry.id} className="list-row">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={entry.enabled}
+                  aria-label={`${entry.enabled ? "Отключить" : "Включить"} ${entry.name}`}
+                  className={`switch-btn ${entry.enabled ? "on" : ""}`}
+                  disabled={!entry.canToggle || togglingId === entry.id}
+                  onClick={() => handleToggle(entry)}
+                  title={
+                    entry.canToggle
+                      ? entry.enabled
+                        ? "Отключить запуск с Windows"
+                        : "Включить запуск с Windows"
+                      : "Одноразовый запуск — переключение недоступно"
+                  }
+                />
                 <div className="row-main">
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <span className="row-title">{entry.name}</span>
                     <span className={`pill ${entry.enabled ? "pill-ok" : "pill-muted"}`}>
                       {entry.enabled ? "Включено" : "Отключено"}

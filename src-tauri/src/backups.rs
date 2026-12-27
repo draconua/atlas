@@ -81,7 +81,8 @@ pub fn create_backup(
     let id = Uuid::new_v4().to_string();
     let slug = sanitize_slug(app_name);
     let ts = Utc::now().format("%Y%m%d_%H%M%S");
-    let folder_name = format!("{}_{}", slug, ts);
+    let short_id = &id[..6];
+    let folder_name = format!("{}_{}_{}", slug, ts, short_id);
     let backup_dir = paths.backups_dir.join(&folder_name);
     fs::create_dir_all(&backup_dir)
         .map_err(|e| format!("Не удалось создать папку резервной копии: {}", e))?;

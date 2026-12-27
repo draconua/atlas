@@ -1,30 +1,41 @@
 import {
   ArchiveRestore,
+  Cpu,
   FolderOpen,
   HardDrive,
+  Link2Off,
   PackageMinus,
   Power,
   RefreshCw,
   ScrollText,
   Sparkles,
+  Zap,
 } from "lucide-react";
 import { api } from "../api";
 import { formatBytes, formatDate } from "../utils/format";
-import type { OverviewStats, SectionId } from "../types";
+import type { OverviewStats, SectionId, SmartScanSummary } from "../types";
 
 interface OverviewViewProps {
   stats: OverviewStats | null;
   loading: boolean;
+  smartScan: SmartScanSummary | null;
+  smartScanning: boolean;
+  onRunSmartScan: () => void;
   onRefresh: () => void;
   onNavigate: (section: SectionId) => void;
+  onOpenCleanupTab: (tab: "temp_cache" | "app_caches" | "installers" | "shortcuts") => void;
   onOpenTreemap: (path?: string) => void;
 }
 
 export function OverviewView({
   stats,
   loading,
+  smartScan,
+  smartScanning,
+  onRunSmartScan,
   onRefresh,
   onNavigate,
+  onOpenCleanupTab,
   onOpenTreemap,
 }: OverviewViewProps) {
   return (
@@ -40,8 +51,17 @@ export function OverviewView({
           <button type="button" className="btn" onClick={onRefresh} disabled={loading}>
             <RefreshCw size={15} className={loading ? "spin" : ""} /> Обновить
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => onOpenTreemap()}>
+          <button type="button" className="btn" onClick={() => onOpenTreemap()}>
             <HardDrive size={15} /> Карта пространства
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={onRunSmartScan}
+            disabled={smartScanning}
+          >
+            <Zap size={15} className={smartScanning ? "spin" : ""} />
+            {smartScanning ? "Проверяю…" : "Умная проверка"}
           </button>
         </div>
       </header>
@@ -70,7 +90,7 @@ export function OverviewView({
               style={{ alignSelf: "flex-start", paddingLeft: 0 }}
               onClick={() => onNavigate("startup")}
             >
-              <Power size={13} /> Проверить
+              <Power size={13} /> Настроить
             </button>
           </div>
           <div className="stat-card">
@@ -88,6 +108,81 @@ export function OverviewView({
             </span>
           </div>
         </section>
+
+        {/* Smart scan results (read-only summary, never deletes automatically) */}
+        {smartScan && (
+          <section className="card" style={{ borderColor: "color-mix(in srgb, var(--accent) 45%, transparent)" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>
+                  Итог умной проверки
+                </h2>
+                <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
+                  Ничего не удалено — нажмите на карточку, чтобы спокойно посмотреть и выбрать нужное ({Math.round(smartScan.durationMs / 100) / 10} сек).
+                </div>
+              </div>
+            </div>
+            <div className="smart-grid">
+              <button type="button" className="smart-card" onClick={() => onOpenCleanupTab("temp_cache")}>
+                <Sparkles size={15} style={{ color: "#60a5fa" }} />
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Временные файлы</div>
+                <div style={{ fontSize: 16, fontWeight: 700 }} className="tabular">
+                  {formatBytes(smartScan.tempCacheBytes)}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Объектов: {smartScan.tempCacheCount}
+                </div>
+              </button>
+
+              <button type="button" className="smart-card" onClick={() => onOpenCleanupTab("app_caches")}>
+                <ArchiveRestore size={15} style={{ color: "#2dd4bf" }} />
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Кэши программ</div>
+                <div style={{ fontSize: 16, fontWeight: 700 }} className="tabular">
+                  {formatBytes(smartScan.appCacheBytes)}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Найдено: {smartScan.appCacheCount}
+                </div>
+              </button>
+
+              <button type="button" className="smart-card" onClick={() => onOpenCleanupTab("installers")}>
+                <PackageMinus size={15} style={{ color: "#fbbf24" }} />
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Установщики</div>
+                <div style={{ fontSize: 16, fontWeight: 700 }} className="tabular">
+                  {formatBytes(smartScan.installersBytes)}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Файлов: {smartScan.installersCount}
+                </div>
+              </button>
+
+              <button type="button" className="smart-card" onClick={() => onOpenCleanupTab("shortcuts")}>
+                <Link2Off size={15} style={{ color: "#c084fc" }} />
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Битые ярлыки</div>
+                <div style={{ fontSize: 16, fontWeight: 700 }} className="tabular">
+                  {smartScan.shortcutsCount} шт.
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Ведут в пустоту
+                </div>
+              </button>
+
+              <button type="button" className="smart-card" onClick={() => onNavigate("drivers")}>
+                <Cpu
+                  size={15}
+                  style={{ color: smartScan.driverIssueCount > 0 ? "var(--danger)" : "var(--ok)" }}
+                />
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Драйверы</div>
+                <div style={{ fontSize: 16, fontWeight: 700 }} className="tabular">
+                  {smartScan.driverIssueCount > 0 ? `${smartScan.driverIssueCount} проб.` : "В порядке"}
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  Открыть проверку
+                </div>
+              </button>
+            </div>
+          </section>
+        )}
 
         {/* Drives */}
         <section>
@@ -147,19 +242,18 @@ export function OverviewView({
           <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Быстрые действия</h2>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              <button type="button" className="btn" onClick={() => onNavigate("cleanup")}>
-                <Sparkles size={15} /> Найти мусор и дубликаты
+              <button type="button" className="btn" onClick={() => onOpenCleanupTab("app_caches")}>
+                <Sparkles size={15} /> Кэши Telegram, Discord, Steam
               </button>
               <button type="button" className="btn" onClick={() => onNavigate("programs")}>
                 <PackageMinus size={15} /> Удалить программу
               </button>
-              <button type="button" className="btn" onClick={() => onNavigate("quarantine")}>
-                <ArchiveRestore size={15} /> Открыть карантин
+              <button type="button" className="btn" onClick={() => onNavigate("drivers")}>
+                <Cpu size={15} /> Обновить драйверы
               </button>
             </div>
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-              Совет: можно просто перетащить ярлык (<span className="mono">.lnk</span>) или{" "}
-              <span className="mono">.exe</span> программы прямо в окно Atlas.
+              Совет: можно просто перетащить ярлык программы прямо в окно Atlas.
             </div>
           </div>
 
@@ -180,8 +274,8 @@ export function OverviewView({
               {stats?.portable.dataDir ?? "—"}
             </div>
             <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              Все настройки, журнал, карантин, резервные копии и кэш WebView2 хранятся здесь.
-              Чтобы удалить Atlas, достаточно удалить его папку.
+              Все настройки, журнал, карантин и резервные копии хранятся здесь.
+              Чтобы убрать Atlas, достаточно удалить его папку.
             </div>
           </div>
         </section>

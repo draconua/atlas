@@ -34,7 +34,23 @@ fn load_manifest_unlocked(paths: &PortablePaths) -> Result<Vec<QuarantineItem>, 
             e
         )
     })?;
+
+    // Reconcile any valid slot folders whose meta.json exists but isn't recorded in manifest.json
+    // (e.g., if Atlas crashed between moving payload and saving the manifest).
+    let recovered = recover_from_slots_unlocked(paths);
+    let existing_ids: std::collections::HashSet<String> =
+        items.iter().map(|i| i.id.clone()).collect();
+    let mut merged = false;
+    for rec in recovered {
+        if !existing_ids.contains(&rec.id) {
+            items.push(rec);
+            merged = true;
+        }
+    }
     items.sort_by(|a, b| b.quarantined_at.cmp(&a.quarantined_at));
+    if merged {
+        let _ = save_manifest_unlocked(paths, &items);
+    }
     Ok(items)
 }
 
@@ -261,10 +277,10 @@ fn move_path_safe(src: &Path, dst: &Path, is_dir: bool) -> Result<(), MoveError>
     if fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    // Cross-volume fallback: STRICT copy with verification BEFORE touching source!
+    // Cross-volume fallback: STRICT copy with sync_all + SHA-256 verification BEFORE touching source!
     if is_dir {
         let (copied_bytes, copied_files) =
-            copy_dir_strict(src, dst).map_err(MoveError::BeforeSourceDelete)?;
+            copy_dir_strict_verified(src, dst).map_err(MoveError::BeforeSourceDelete)?;
         let (src_bytes, src_files) = verify_dir_counts(src).map_err(MoveError::BeforeSourceDelete)?;
         if copied_bytes != src_bytes || copied_files != src_files {
             return Err(MoveError::BeforeSourceDelete(format!(
@@ -280,16 +296,7 @@ fn move_path_safe(src: &Path, dst: &Path, is_dir: bool) -> Result<(), MoveError>
             ))
         })?;
     } else {
-        let src_len = fs::metadata(src)
-            .map_err(|e| MoveError::BeforeSourceDelete(e.to_string()))?
-            .len();
-        let copied_len = fs::copy(src, dst)
-            .map_err(|e| MoveError::BeforeSourceDelete(format!("Не удалось скопировать {}: {}", src.display(), e)))?;
-        if copied_len != src_len {
-            return Err(MoveError::BeforeSourceDelete(
-                "Размер скопированного файла не совпал — исходный файл сохранён.".to_string(),
-            ));
-        }
+        copy_file_verified(src, dst).map_err(MoveError::BeforeSourceDelete)?;
         fs::remove_file(src).map_err(|e| {
             MoveError::DuringSourceDelete(format!(
                 "Не удалось удалить исходный файл {}: {}",
@@ -299,6 +306,92 @@ fn move_path_safe(src: &Path, dst: &Path, is_dir: bool) -> Result<(), MoveError>
         })?;
     }
     Ok(())
+}
+
+/// Copies a single file, flushes it to disk, and verifies SHA-256 matches the source before returning.
+fn copy_file_verified(src: &Path, dst: &Path) -> Result<u64, String> {
+    use std::io::Write;
+    let src_len = fs::metadata(src)
+        .map_err(|e| format!("Не удалось прочитать свойства {}: {}", src.display(), e))?
+        .len();
+    let mut reader = File::open(src)
+        .map_err(|e| format!("Не удалось открыть исходный файл {}: {}", src.display(), e))?;
+    let mut writer = File::create(dst)
+        .map_err(|e| format!("Не удалось создать копию {}: {}", dst.display(), e))?;
+    let mut src_hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut copied = 0u64;
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Ошибка чтения {}: {}", src.display(), e))?;
+        if n == 0 {
+            break;
+        }
+        src_hasher.update(&buf[..n]);
+        writer
+            .write_all(&buf[..n])
+            .map_err(|e| format!("Ошибка записи {}: {}", dst.display(), e))?;
+        copied += n as u64;
+    }
+    writer
+        .sync_all()
+        .map_err(|e| format!("Не удалось сохранить данные на диск {}: {}", dst.display(), e))?;
+    drop(writer);
+
+    if copied != src_len {
+        return Err(format!(
+            "Размер копии не совпал ({} вместо {} Б) — исходный файл сохранён.",
+            copied, src_len
+        ));
+    }
+
+    let expected_hash = hex::encode(src_hasher.finalize());
+    let actual_hash = hash_file(dst)
+        .map_err(|e| format!("Не удалось проверить копию {}: {}", dst.display(), e))?;
+    if expected_hash != actual_hash {
+        return Err(format!(
+            "Контрольная сумма копии не совпала ({}) — исходный файл сохранён.",
+            src.display()
+        ));
+    }
+    Ok(copied)
+}
+
+/// Strictly copies a directory tree with full SHA-256 verification and sync_all on every file.
+fn copy_dir_strict_verified(src: &Path, dst: &Path) -> Result<(u64, usize), String> {
+    fs::create_dir_all(dst)
+        .map_err(|e| format!("Не удалось создать папку {}: {}", dst.display(), e))?;
+    let mut total_bytes = 0u64;
+    let mut count = 0usize;
+
+    let entries = fs::read_dir(src)
+        .map_err(|e| format!("Не удалось прочитать папку {}: {}", src.display(), e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            format!("Ошибка перечисления содержимого {}: {}", src.display(), e)
+        })?;
+        let entry_path = entry.path();
+        let meta = fs::symlink_metadata(&entry_path)
+            .map_err(|e| format!("Не удалось прочитать метаданные {}: {}", entry_path.display(), e))?;
+        if safety::is_link_or_reparse(&meta) {
+            return Err(format!(
+                "Обнаружена символическая ссылка или junction ({}) — копирование прервано ради целостности данных.",
+                entry_path.display()
+            ));
+        }
+        let target = dst.join(entry.file_name());
+        if meta.is_dir() {
+            let (b, c) = copy_dir_strict_verified(&entry_path, &target)?;
+            total_bytes += b;
+            count += c;
+        } else if meta.is_file() {
+            let copied = copy_file_verified(&entry_path, &target)?;
+            total_bytes += copied;
+            count += 1;
+        }
+    }
+    Ok((total_bytes, count))
 }
 
 /// Strictly copies a directory tree: refuses symlinks/reparse points and propagates EVERY I/O error.

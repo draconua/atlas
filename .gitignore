@@ -2,6 +2,7 @@ node_modules/
 dist/
 src-tauri/target/
 data/
+portable/
 *.log
 .DS_Store
 Thumbs.db

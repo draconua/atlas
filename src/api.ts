@@ -4,6 +4,8 @@ import type {
   AtlasSettings,
   BackupItem,
   DriverCheckResult,
+  DriverUpdateInstallResult,
+  DriverUpdatesSearchResult,
   DriveInfo,
   DropMatchResult,
   ExecuteCleanupRequest,
@@ -15,6 +17,7 @@ import type {
   ProgramDetail,
   QuarantineItem,
   ScanResult,
+  SmartScanSummary,
   StartupEntry,
   TreemapScanResult,
   UninstallOutcome,
@@ -22,6 +25,7 @@ import type {
 
 export const api = {
   getOverview: () => invoke<OverviewStats>("get_overview"),
+  relaunchAsAdmin: () => invoke<void>("relaunch_as_admin"),
   getSettings: () => invoke<AtlasSettings>("get_settings"),
   updateSettings: (settings: AtlasSettings) =>
     invoke<AtlasSettings>("update_settings", { settings }),
@@ -34,17 +38,21 @@ export const api = {
     invoke<DropMatchResult>("resolve_dropped_item", { path }),
   runUninstaller: (programId: string) =>
     invoke<UninstallOutcome>("run_uninstaller", { programId }),
+  removeGhostProgram: (programId: string) =>
+    invoke<string>("remove_ghost_program", { programId }),
   createAppBackup: (appName: string, sourcePaths: string[]) =>
     invoke<BackupItem>("create_app_backup", { appName, sourcePaths }),
   listBackups: () => invoke<BackupItem[]>("list_backups"),
 
   scanTempCaches: () => invoke<ScanResult>("scan_temp_caches"),
+  scanAppCaches: () => invoke<ScanResult>("scan_app_caches"),
   scanInstallers: () => invoke<ScanResult>("scan_installers"),
   scanLarge: (rootPath: string, minMb: number) =>
     invoke<ScanResult>("scan_large", { rootPath, minMb }),
   scanDuplicates: (rootPath: string, minKb: number) =>
     invoke<ScanResult>("scan_duplicates", { rootPath, minKb }),
   scanBrokenShortcuts: () => invoke<ScanResult>("scan_broken_shortcuts"),
+  runSmartScan: () => invoke<SmartScanSummary>("run_smart_scan"),
   executeCleanup: (request: ExecuteCleanupRequest) =>
     invoke<ExecuteCleanupResult>("execute_cleanup", { request }),
 
@@ -67,13 +75,31 @@ export const api = {
   clearJournal: () => invoke<void>("clear_journal"),
 
   listStartup: () => invoke<StartupEntry[]>("list_startup"),
+  setStartupEnabled: (entryId: string, enabled: boolean) =>
+    invoke<boolean>("set_startup_enabled", { entryId, enabled }),
   checkDrivers: () => invoke<DriverCheckResult>("check_drivers"),
+  searchDriverUpdates: () =>
+    invoke<DriverUpdatesSearchResult>("search_driver_updates"),
+  installDriverUpdates: (updateIds: string[]) =>
+    invoke<DriverUpdateInstallResult>("install_driver_updates", { updateIds }),
+  installDriverFromInf: (infPath: string) =>
+    invoke<string>("install_driver_from_inf", { infPath }),
+  rescanPnpDevices: () => invoke<string>("rescan_pnp_devices"),
 
   pickFolder: async (title = "Выберите папку") => {
     const selected = await open({
       directory: true,
       multiple: false,
       title,
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+  pickInfFile: async () => {
+    const selected = await open({
+      directory: false,
+      multiple: false,
+      title: "Выберите файл драйвера (.inf)",
+      filters: [{ name: "Драйвер Windows", extensions: ["inf"] }],
     });
     return typeof selected === "string" ? selected : null;
   },

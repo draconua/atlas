@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Upload } from "lucide-react";
+import { ShieldAlert, Upload } from "lucide-react";
 import { api } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { OverviewView } from "./views/OverviewView";
 import { ProgramsView } from "./views/ProgramsView";
-import { CleanupView } from "./views/CleanupView";
+import { CleanupView, type CleanupTabId } from "./views/CleanupView";
 import { StartupView } from "./views/StartupView";
 import { DriversView } from "./views/DriversView";
 import { QuarantineView } from "./views/QuarantineView";
 import { JournalView } from "./views/JournalView";
 import { TreemapWindow } from "./views/TreemapWindow";
-import type { CleanupItem, DropMatchResult, OverviewStats, SectionId } from "./types";
+import type {
+  CleanupItem,
+  DropMatchResult,
+  OverviewStats,
+  ScanResult,
+  SectionId,
+  SmartScanSummary,
+} from "./types";
 
 export function App() {
   const isTreemap = new URLSearchParams(window.location.search).get("window") === "treemap";
@@ -23,15 +30,32 @@ export function App() {
 
 function MainShell() {
   const [section, setSection] = useState<SectionId>("overview");
+  const [cleanupTab, setCleanupTab] = useState<CleanupTabId>("temp_cache");
+  const [prefilledCleanup, setPrefilledCleanup] = useState<Partial<Record<CleanupTabId, ScanResult>>>({});
+
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [loadingStats, setLoadingStats] = useState(false);
+  const [smartScan, setSmartScan] = useState<SmartScanSummary | null>(null);
+  const [smartScanning, setSmartScanning] = useState(false);
+
   const [queue, setQueue] = useState<Map<string, CleanupItem>>(() => new Map());
   const [toast, setToast] = useState<string | null>(null);
+  const [adminPrompt, setAdminPrompt] = useState<string | null>(null);
   const [draggingOver, setDraggingOver] = useState(false);
   const [dropMatch, setDropMatch] = useState<DropMatchResult | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
+  }, []);
+
+  const handleError = useCallback((err: unknown) => {
+    const text = String(err);
+    if (text.includes("ADMIN_REQUIRED:")) {
+      const clean = text.split("ADMIN_REQUIRED:").slice(1).join("").trim();
+      setAdminPrompt(clean || "Для этого действия нужны права администратора.");
+      return;
+    }
+    setToast(text);
   }, []);
 
   useEffect(() => {
@@ -46,17 +70,51 @@ function MainShell() {
       const data = await api.getOverview();
       setStats(data);
     } catch (e) {
-      showToast(`Ошибка чтения состояния системы: ${String(e)}`);
+      handleError(e);
     } finally {
       setLoadingStats(false);
     }
-  }, [showToast]);
+  }, [handleError]);
 
   useEffect(() => {
     void refreshOverview();
   }, [refreshOverview]);
 
-  // Native Tauri drag-and-drop for .lnk / .exe shortcuts onto Atlas window
+  const handleRunSmartScan = async () => {
+    setSmartScanning(true);
+    try {
+      const summary = await api.runSmartScan();
+      setSmartScan(summary);
+      setPrefilledCleanup({
+        temp_cache: summary.tempCacheResult,
+        app_caches: summary.appCacheResult,
+        installers: summary.installersResult,
+        shortcuts: summary.shortcutsResult,
+      });
+      await refreshOverview();
+      showToast("Умная проверка завершена — ничего не удалено, можно просмотреть находки.");
+    } catch (e) {
+      handleError(e);
+    } finally {
+      setSmartScanning(false);
+    }
+  };
+
+  const handleOpenCleanupTab = (tab: "temp_cache" | "app_caches" | "installers" | "shortcuts") => {
+    setCleanupTab(tab);
+    setSection("cleanup");
+  };
+
+  const handleRelaunchAdmin = async () => {
+    setAdminPrompt(null);
+    try {
+      await api.relaunchAsAdmin();
+      showToast("Открывается новое окно Atlas с правами администратора…");
+    } catch (e) {
+      showToast(String(e));
+    }
+  };
+
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
@@ -78,7 +136,7 @@ function MainShell() {
               setDropMatch(res);
               setSection("programs");
             })
-            .catch((e) => showToast(`Не удалось разобрать перетащенный объект: ${String(e)}`));
+            .catch((e) => handleError(e));
         }
       })
       .then((fn) => {
@@ -92,13 +150,13 @@ function MainShell() {
       active = false;
       unlisten?.();
     };
-  }, [showToast]);
+  }, [handleError]);
 
   const openTreemap = async (targetPath?: string) => {
     try {
       await api.openTreemapWindow(targetPath);
     } catch (e) {
-      showToast(`Не удалось открыть карту пространства: ${String(e)}`);
+      handleError(e);
     }
   };
 
@@ -110,6 +168,7 @@ function MainShell() {
         onOpenTreemap={() => openTreemap()}
         quarantineCount={stats?.portable.quarantineCount ?? 0}
         queueCount={queue.size}
+        isAdmin={stats?.isAdmin ?? false}
       />
 
       <main className="main-stage" data-section={section}>
@@ -117,8 +176,12 @@ function MainShell() {
           <OverviewView
             stats={stats}
             loading={loadingStats}
+            smartScan={smartScan}
+            smartScanning={smartScanning}
+            onRunSmartScan={handleRunSmartScan}
             onRefresh={refreshOverview}
             onNavigate={setSection}
+            onOpenCleanupTab={handleOpenCleanupTab}
             onOpenTreemap={openTreemap}
           />
         )}
@@ -128,19 +191,29 @@ function MainShell() {
             onClearDropMatch={() => setDropMatch(null)}
             onOpenTreemap={openTreemap}
             onChanged={refreshOverview}
+            onError={handleError}
             onToast={showToast}
           />
         )}
         {section === "cleanup" && (
           <CleanupView
+            initialTab={cleanupTab}
+            prefilledResults={prefilledCleanup}
             queue={queue}
             onQueueChange={setQueue}
             onChanged={refreshOverview}
+            onError={handleError}
             onToast={showToast}
           />
         )}
-        {section === "startup" && <StartupView />}
-        {section === "drivers" && <DriversView onToast={showToast} />}
+        {section === "startup" && <StartupView onError={handleError} onToast={showToast} />}
+        {section === "drivers" && (
+          <DriversView
+            initialCheckResult={smartScan?.driverResult ?? null}
+            onError={handleError}
+            onToast={showToast}
+          />
+        )}
         {section === "quarantine" && (
           <QuarantineView onChanged={refreshOverview} onToast={showToast} />
         )}
@@ -151,15 +224,28 @@ function MainShell() {
         <div className="drop-overlay">
           <div className="drop-box">
             <Upload size={38} style={{ color: "var(--accent)", marginBottom: 10 }} />
-            <div style={{ fontSize: 18, fontWeight: 700 }}>Отпустите ярлык или .exe здесь</div>
+            <div style={{ fontSize: 18, fontWeight: 700 }}>Отпустите ярлык или файл программы здесь</div>
             <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
-              Atlas найдёт программу и покажет все связанные файлы и остатки.
+              Atlas найдёт программу и покажет все связанные с ней папки.
             </div>
           </div>
         </div>
       )}
 
-      {toast && (
+      {adminPrompt && (
+        <div className="admin-banner" role="alert">
+          <ShieldAlert size={18} style={{ color: "var(--warn)", flexShrink: 0 }} />
+          <div style={{ flex: 1 }}>{adminPrompt}</div>
+          <button type="button" className="btn btn-sm" onClick={() => setAdminPrompt(null)}>
+            Позже
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={handleRelaunchAdmin}>
+            От администратора
+          </button>
+        </div>
+      )}
+
+      {toast && !adminPrompt && (
         <div className="toast" role="status" aria-live="polite">
           <span>{toast}</span>
         </div>

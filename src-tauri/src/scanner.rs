@@ -79,51 +79,17 @@ pub fn scan_temp_and_caches(settings: &AtlasSettings) -> ScanResult {
             }
         }
 
-        // Browser caches (explicitly labeled as safe cache, never touches cookies/passwords)
         if settings.scan_browser_caches {
-            let browser_caches = [
-                (
-                    lp.join("Google")
-                        .join("Chrome")
-                        .join("User Data")
-                        .join("Default")
-                        .join("Cache"),
-                    "Кэш страниц Google Chrome (пароли и вкладки не затрагиваются)",
-                ),
-                (
-                    lp.join("Google")
-                        .join("Chrome")
-                        .join("User Data")
-                        .join("Default")
-                        .join("Code Cache"),
-                    "Кэш скриптов Google Chrome",
-                ),
-                (
-                    lp.join("Microsoft")
-                        .join("Edge")
-                        .join("User Data")
-                        .join("Default")
-                        .join("Cache"),
-                    "Кэш страниц Microsoft Edge (пароли и вкладки не затрагиваются)",
-                ),
-                (
-                    lp.join("BraveSoftware")
-                        .join("Brave-Browser")
-                        .join("User Data")
-                        .join("Default")
-                        .join("Cache"),
-                    "Кэш страниц Brave",
-                ),
+            for (path, reason) in [
                 (
                     lp.join("npm-cache"),
-                    "Кэш пакетов npm",
+                    "Кэш пакетов npm (перекачается при необходимости)",
                 ),
                 (
                     lp.join("pip").join("Cache"),
-                    "Кэш пакетов Python pip",
+                    "Кэш пакетов Python pip (перекачается при необходимости)",
                 ),
-            ];
-            for (path, reason) in browser_caches {
+            ] {
                 if path.exists() {
                     scanned += 1;
                     let (sz, _) = dir_size_and_count(&path);
@@ -140,7 +106,7 @@ pub fn scan_temp_and_caches(settings: &AtlasSettings) -> ScanResult {
                             is_dir: true,
                             group_id: None,
                             modified_at: None,
-                            extra: None,
+                            extra: Some("Безопасно".to_string()),
                         });
                     }
                 }
@@ -159,6 +125,201 @@ pub fn scan_temp_and_caches(settings: &AtlasSettings) -> ScanResult {
         skipped_paths: skipped,
         duration_ms: start.elapsed().as_millis() as u64,
     }
+}
+
+/// Scans ONLY safe cache directories of popular apps (Telegram, Discord, Steam, browsers).
+/// Never touches chats, logins, passwords, cookies, or game saves.
+pub fn scan_app_caches() -> ScanResult {
+    let start = Instant::now();
+    let mut items = Vec::new();
+    let mut scanned = 0usize;
+    let mut skipped = 0usize;
+
+    let mut targets: Vec<(PathBuf, &str, &str)> = Vec::new();
+
+    if let Ok(roaming) = std::env::var("APPDATA") {
+        let rp = PathBuf::from(&roaming);
+        // Telegram Desktop
+        targets.push((
+            rp.join("Telegram Desktop").join("tdata").join("user_data").join("cache"),
+            "Telegram — Кэш файлов и миниатюр",
+            "Только временный кэш. Переписки, вход и настройки не затрагиваются.",
+        ));
+        targets.push((
+            rp.join("Telegram Desktop").join("tdata").join("user_data").join("media_cache"),
+            "Telegram — Кэш фото и видео",
+            "Только временный медиа-кэш. Переписки и аккаунт не затрагиваются.",
+        ));
+        targets.push((
+            rp.join("Telegram Desktop").join("tdata").join("emoji"),
+            "Telegram — Кэш эмодзи и стикеров",
+            "Подгрузится снова при открытии чатов. Переписки не затрагиваются.",
+        ));
+        // Discord
+        targets.push((
+            rp.join("discord").join("Cache").join("Cache_Data"),
+            "Discord — Кэш картинок и вложений",
+            "Только кэш. Логин, серверы и сообщения не затрагиваются.",
+        ));
+        targets.push((
+            rp.join("discord").join("Code Cache"),
+            "Discord — Кэш интерфейса",
+            "Пересоздаётся автоматически. Аккаунт не затрагивается.",
+        ));
+        targets.push((
+            rp.join("discord").join("GPUCache"),
+            "Discord — Кэш графики",
+            "Пересоздаётся автоматически. Аккаунт не затрагивается.",
+        ));
+    }
+
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let lp = PathBuf::from(&local);
+        // Steam HTML cache
+        targets.push((
+            lp.join("Steam").join("htmlcache"),
+            "Steam — Кэш магазина и браузера",
+            "Только веб-кэш Steam. Игры, логин и сохранения не затрагиваются.",
+        ));
+        // Browsers
+        targets.push((
+            lp.join("Google").join("Chrome").join("User Data").join("Default").join("Cache").join("Cache_Data"),
+            "Google Chrome — Кэш страниц",
+            "Только кэш страниц. Пароли, вкладки, история и входы не затрагиваются.",
+        ));
+        targets.push((
+            lp.join("Google").join("Chrome").join("User Data").join("Default").join("Code Cache"),
+            "Google Chrome — Кэш скриптов",
+            "Только кэш. Пароли, вкладки и входы не затрагиваются.",
+        ));
+        targets.push((
+            lp.join("Microsoft").join("Edge").join("User Data").join("Default").join("Cache").join("Cache_Data"),
+            "Microsoft Edge — Кэш страниц",
+            "Только кэш страниц. Пароли, вкладки и входы не затрагиваются.",
+        ));
+        targets.push((
+            lp.join("Microsoft").join("Edge").join("User Data").join("Default").join("Code Cache"),
+            "Microsoft Edge — Кэш скриптов",
+            "Только кэш. Пароли, вкладки и входы не затрагиваются.",
+        ));
+        targets.push((
+            lp.join("BraveSoftware").join("Brave-Browser").join("User Data").join("Default").join("Cache").join("Cache_Data"),
+            "Brave — Кэш страниц",
+            "Только кэш страниц. Пароли, вкладки и входы не затрагиваются.",
+        ));
+        targets.push((
+            lp.join("BraveSoftware").join("Brave-Browser").join("User Data").join("Default").join("Code Cache"),
+            "Brave — Кэш скриптов",
+            "Только кэш. Пароли, вкладки и входы не затрагиваются.",
+        ));
+
+        // Firefox profiles
+        let ff_profiles = lp.join("Mozilla").join("Firefox").join("Profiles");
+        if let Ok(rd) = fs::read_dir(&ff_profiles) {
+            for entry in rd.flatten() {
+                let c2 = entry.path().join("cache2");
+                if c2.exists() {
+                    scanned += 1;
+                    let (sz, _) = dir_size_and_count(&c2);
+                    if sz > 0 {
+                        items.push(CleanupItem {
+                            id: Uuid::new_v4().to_string(),
+                            category: "cache".to_string(),
+                            path: c2.to_string_lossy().to_string(),
+                            name: format!(
+                                "Firefox — Кэш профиля ({})",
+                                entry.file_name().to_string_lossy()
+                            ),
+                            size_bytes: sz,
+                            reclaimable_bytes: sz,
+                            reason: "Только кэш страниц. Пароли, закладки и история не затрагиваются."
+                                .to_string(),
+                            risk: "safe".to_string(),
+                            is_dir: true,
+                            group_id: None,
+                            modified_at: None,
+                            extra: Some("Без паролей".to_string()),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Steam install folder caches
+    if let Some(steam_root) = find_steam_root() {
+        targets.push((
+            steam_root.join("appcache").join("httpcache"),
+            "Steam — Кэш обложек и страниц",
+            "Только кэш. Установленные игры и сохранения не затрагиваются.",
+        ));
+        targets.push((
+            steam_root.join("dumps"),
+            "Steam — Дампы сбоев",
+            "Временные отчёты об ошибках Steam. Игры и сохранения не затрагиваются.",
+        ));
+        targets.push((
+            steam_root.join("logs"),
+            "Steam — Журналы работы",
+            "Старые служебные журналы Steam. Игры и сохранения не затрагиваются.",
+        ));
+    }
+
+    for (path, label, reason) in targets {
+        scanned += 1;
+        if !path.exists() {
+            skipped += 1;
+            continue;
+        }
+        let (sz, _) = dir_size_and_count(&path);
+        if sz == 0 {
+            continue;
+        }
+        items.push(CleanupItem {
+            id: Uuid::new_v4().to_string(),
+            category: "cache".to_string(),
+            path: path.to_string_lossy().to_string(),
+            name: label.to_string(),
+            size_bytes: sz,
+            reclaimable_bytes: sz,
+            reason: reason.to_string(),
+            risk: "safe".to_string(),
+            is_dir: true,
+            group_id: None,
+            modified_at: None,
+            extra: Some("Кэш".to_string()),
+        });
+    }
+
+    items.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    let total_reclaimable_bytes = items.iter().map(|i| i.reclaimable_bytes).sum();
+
+    ScanResult {
+        category: "app_caches".to_string(),
+        items,
+        total_reclaimable_bytes,
+        scanned_paths: scanned,
+        skipped_paths: skipped,
+        duration_ms: start.elapsed().as_millis() as u64,
+    }
+}
+
+fn find_steam_root() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey(r"SOFTWARE\Valve\Steam") {
+            if let Ok(p) = key.get_value::<String, _>("SteamPath") {
+                let pb = PathBuf::from(p.replace('/', "\\"));
+                if pb.exists() {
+                    return Some(pb);
+                }
+            }
+        }
+    }
+    let fallback = PathBuf::from(r"C:\Program Files (x86)\Steam");
+    fallback.exists().then_some(fallback)
 }
 
 pub fn scan_old_installers(settings: &AtlasSettings) -> ScanResult {
@@ -645,7 +806,7 @@ pub fn execute_cleanup(
                 }
                 Err(e) => {
                     failed += 1;
-                    let msg = format!("{}: {}", item.path, e);
+                    let msg = annotate_admin_error(format!("{}: {}", item.path, e), e.raw_os_error());
                     failed_items.push(CleanupItemError {
                         path: item.path.clone(),
                         error: msg.clone(),
@@ -726,6 +887,14 @@ fn collect_folder_children(
             modified_at: meta.modified().ok().map(format_sys_time),
             extra: None,
         });
+    }
+}
+
+fn annotate_admin_error(msg: String, raw_os_error: Option<i32>) -> String {
+    if raw_os_error == Some(5) || msg.to_lowercase().contains("access is denied") || msg.contains("Отказано в доступе") {
+        format!("ADMIN_REQUIRED:Недостаточно прав доступа ({}).", msg)
+    } else {
+        msg
     }
 }
 

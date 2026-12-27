@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchiveRestore,
   FolderOpen,
+  Ghost,
   HardDrive,
   PackageMinus,
   RefreshCw,
@@ -26,20 +27,25 @@ interface ProgramsViewProps {
   onClearDropMatch: () => void;
   onOpenTreemap: (path?: string) => void;
   onChanged: () => void;
+  onError: (err: unknown) => void;
   onToast: (msg: string) => void;
 }
+
+type ProgramFilter = "all" | "win32" | "store" | "ghost";
 
 export function ProgramsView({
   dropMatch,
   onClearDropMatch,
   onOpenTreemap,
   onChanged,
+  onError,
   onToast,
 }: ProgramsViewProps) {
   const [programs, setPrograms] = useState<InstalledProgram[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<"name" | "size">("name");
+  const [filter, setFilter] = useState<ProgramFilter>("all");
 
   const [selected, setSelected] = useState<InstalledProgram | null>(null);
   const [detail, setDetail] = useState<ProgramDetail | null>(null);
@@ -49,14 +55,19 @@ export function ProgramsView({
   const [backingUp, setBackingUp] = useState(false);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [ghostConfirmOpen, setGhostConfirmOpen] = useState(false);
   const [actionMode, setActionMode] = useState<"quarantine" | "delete">("quarantine");
+
   const inspectSeqRef = useRef(0);
+  const selectedIdRef = useRef<string | null>(null);
 
   const loadPrograms = async () => {
     setLoadingList(true);
     try {
       const list = await api.listPrograms();
       setPrograms(list);
+    } catch (e) {
+      onError(e);
     } finally {
       setLoadingList(false);
     }
@@ -66,7 +77,6 @@ export function ProgramsView({
     void loadPrograms();
   }, []);
 
-  // Automatically open matched program when user drops a shortcut/exe onto Atlas
   useEffect(() => {
     if (!dropMatch) return;
     if (dropMatch.matchedProgram) {
@@ -85,7 +95,12 @@ export function ProgramsView({
         registryKey: "",
         registryHive: "",
         displayIcon: null,
+        isStoreApp: false,
+        storePackageFullName: null,
+        isGhost: false,
+        ghostReason: null,
       };
+      selectedIdRef.current = pseudo.id;
       setSelected(pseudo);
       setDetail({
         program: pseudo,
@@ -93,31 +108,25 @@ export function ProgramsView({
         totalBytes: dropMatch.fallbackCandidates.reduce((s, c) => s + c.sizeBytes, 0),
         drives: [],
       });
-      setSelectedPaths(
-        new Set(
-          dropMatch.fallbackCandidates
-            .filter((c) => c.kind !== "registry" && c.confidence === "high")
-            .map((c) => c.path),
-        ),
-      );
+      setSelectedPaths(new Set());
     }
   }, [dropMatch]);
 
   const selectProgram = async (prog: InstalledProgram) => {
     const seq = ++inspectSeqRef.current;
+    selectedIdRef.current = prog.id;
     setSelected(prog);
     setDetail(null);
     setSelectedPaths(new Set());
     setLoadingDetail(true);
     try {
       const info = await api.inspectProgram(prog);
-      // Discard stale responses if user clicked another program while scanning.
       if (inspectSeqRef.current !== seq) return;
       setDetail(info);
       setSelectedPaths(new Set());
     } catch (e) {
       if (inspectSeqRef.current !== seq) return;
-      onToast(`Не удалось проанализировать программу: ${String(e)}`);
+      onError(e);
     } finally {
       if (inspectSeqRef.current === seq) {
         setLoadingDetail(false);
@@ -125,9 +134,24 @@ export function ProgramsView({
     }
   };
 
+  const counts = useMemo(() => {
+    let win32 = 0;
+    let store = 0;
+    let ghost = 0;
+    for (const p of programs) {
+      if (p.isStoreApp) store++;
+      else win32++;
+      if (p.isGhost) ghost++;
+    }
+    return { all: programs.length, win32, store, ghost };
+  }, [programs]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = programs.filter((p) => {
+      if (filter === "win32" && p.isStoreApp) return false;
+      if (filter === "store" && !p.isStoreApp) return false;
+      if (filter === "ghost" && !p.isGhost) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -139,7 +163,7 @@ export function ProgramsView({
         ? b.estimatedSizeBytes - a.estimatedSizeBytes
         : a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
     );
-  }, [programs, query, sortBy]);
+  }, [programs, query, sortBy, filter]);
 
   const fileCandidates = useMemo(
     () => (detail?.candidates ?? []).filter((c) => c.kind !== "registry"),
@@ -171,51 +195,84 @@ export function ProgramsView({
       .filter((c) => c.suggestedBackup || selectedPaths.has(c.path))
       .map((c) => c.path);
     if (toBackup.length === 0) {
-      onToast("Выберите хотя бы одну папку с настройками или профилем для копии.");
+      onToast("Отметьте папки с настройками или профилем, которые хотите сохранить.");
       return;
     }
     setBackingUp(true);
     try {
       const backup = await api.createAppBackup(selected.name, toBackup);
-      onToast(`Резервная копия создана (${formatBytes(backup.totalBytes)})`);
+      onToast(`Резервная копия сохранена (${formatBytes(backup.totalBytes)})`);
       onChanged();
     } catch (e) {
-      onToast(`Ошибка резервной копии: ${String(e)}`);
+      onError(e);
     } finally {
       setBackingUp(false);
     }
   };
 
   const handleNativeUninstall = async () => {
-    if (!selected?.uninstallString) return;
+    if (!selected) return;
+    if (!selected.uninstallString && !selected.isStoreApp) return;
+    const target = selected;
+    const targetId = target.id;
     setUninstalling(true);
     try {
-      const outcome = await api.runUninstaller(selected.id);
+      const outcome = await api.runUninstaller(targetId);
       if (outcome.status === "cancelled") {
         onToast(outcome.message);
       } else {
-        onToast(`${outcome.message}. Обновляю список остатков…`);
+        onToast(`${outcome.message}`);
         await loadPrograms();
-        await selectProgram(selected);
+        // Guard against race if user switched to another program during uninstall
+        if (selectedIdRef.current === targetId) {
+          if (!outcome.programStillInstalled && target.isStoreApp) {
+            selectedIdRef.current = null;
+            setSelected(null);
+            setDetail(null);
+          } else {
+            await selectProgram(target);
+          }
+        }
       }
       onChanged();
     } catch (e) {
-      onToast(`Не удалось запустить деинсталлятор: ${String(e)}`);
+      onError(e);
     } finally {
       setUninstalling(false);
+    }
+  };
+
+  const handleRemoveGhost = async () => {
+    setGhostConfirmOpen(false);
+    if (!selected?.isGhost) return;
+    const targetId = selected.id;
+    try {
+      const msg = await api.removeGhostProgram(targetId);
+      onToast(msg);
+      await loadPrograms();
+      if (selectedIdRef.current === targetId) {
+        selectedIdRef.current = null;
+        setSelected(null);
+        setDetail(null);
+      }
+      onChanged();
+    } catch (e) {
+      onError(e);
     }
   };
 
   const handleCleanupLeftovers = async () => {
     setConfirmOpen(false);
     if (!selected || selectedCandidates.length === 0) return;
+    const target = selected;
+    const targetId = target.id;
     try {
       const res = await api.executeCleanup({
         mode: actionMode,
         items: selectedCandidates.map((c) => ({
           path: c.path,
           reason: c.reason,
-          source: `Удаление: ${selected.name}`,
+          source: `Удаление: ${target.name}`,
           kind: c.isDir ? "folder" : "file",
         })),
       });
@@ -226,12 +283,21 @@ export function ProgramsView({
       if (res.sameVolumeQuarantinedBytes > 0) {
         parts.push(`в карантине на том же диске: ${formatBytes(res.sameVolumeQuarantinedBytes)}`);
       }
-      if (res.failed > 0) parts.push(`ошибок: ${res.failed}`);
+      if (res.failed > 0) {
+        const firstErr = res.failedItems[0]?.error ?? res.errors[0] ?? "";
+        if (firstErr.startsWith("ADMIN_REQUIRED:")) {
+          onError(firstErr);
+        } else {
+          parts.push(`ошибок: ${res.failed}`);
+        }
+      }
       onToast(parts.join(" · "));
-      await selectProgram(selected);
+      if (selectedIdRef.current === targetId) {
+        await selectProgram(target);
+      }
       onChanged();
     } catch (e) {
-      onToast(`Ошибка обработки остатков: ${String(e)}`);
+      onError(e);
     }
   };
 
@@ -247,14 +313,23 @@ export function ProgramsView({
         <div>
           <h1 className="page-title">Программы</h1>
           <p className="page-subtitle">
-            Выберите программу из списка или перетащите её ярлык в окно Atlas.
+            Обычные программы, приложения Microsoft Store и очистка зависших «призраков».
           </p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" className="btn" onClick={loadPrograms} disabled={loadingList}>
             <RefreshCw size={15} className={loadingList ? "spin" : ""} /> Обновить
           </button>
-          {selected && selected.uninstallString && (
+          {selected?.isGhost && (
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => setGhostConfirmOpen(true)}
+            >
+              <Ghost size={15} /> Убрать запись-призрак
+            </button>
+          )}
+          {selected && !selected.isGhost && (selected.uninstallString || selected.isStoreApp) && (
             <button
               type="button"
               className="btn btn-primary"
@@ -315,7 +390,7 @@ export function ProgramsView({
                   type="search"
                   className="input"
                   style={{ paddingLeft: 34 }}
-                  placeholder={`Поиск (${programs.length})…`}
+                  placeholder={`Поиск (${filtered.length})…`}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
@@ -328,6 +403,27 @@ export function ProgramsView({
               >
                 {sortBy === "size" ? "По размеру" : "По имени"}
               </button>
+            </div>
+
+            <div className="tabs">
+              {(
+                [
+                  ["all", `Все (${counts.all})`],
+                  ["win32", `Обычные (${counts.win32})`],
+                  ["store", `Store (${counts.store})`],
+                  ["ghost", `Призраки (${counts.ghost})`],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`tab-btn ${filter === id ? "active" : ""}`}
+                  style={{ padding: "4px 10px", fontSize: 12 }}
+                  onClick={() => setFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
 
             <div className="list-panel scroller" style={{ flex: 1 }}>
@@ -355,7 +451,11 @@ export function ProgramsView({
                       onClick={() => selectProgram(prog)}
                     >
                       <div className="row-main">
-                        <div className="row-title">{prog.name}</div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <span className="row-title">{prog.name}</span>
+                          {prog.isStoreApp && <span className="pill pill-accent">Store</span>}
+                          {prog.isGhost && <span className="pill pill-warn">Призрак</span>}
+                        </div>
                         <div className="row-sub">
                           {prog.publisher ?? "Издатель не указан"}
                           {prog.version ? ` · v${prog.version}` : ""}
@@ -371,7 +471,7 @@ export function ProgramsView({
             </div>
           </div>
 
-          {/* Right column: program card & leftovers */}
+          {/* Right column: program card & leftovers (everything accessible right away) */}
           <div className="split-col">
             {!selected ? (
               <div className="card empty-state" style={{ flex: 1 }}>
@@ -380,8 +480,7 @@ export function ProgramsView({
                   Выберите программу
                 </div>
                 <div style={{ maxWidth: 340 }}>
-                  Откроется карточка с найденными папками данных, настройками для резервной копии
-                  и распределением по дискам.
+                  Или просто перетащите ярлык программы в окно Atlas — сразу откроется её карточка.
                 </div>
               </div>
             ) : (
@@ -391,7 +490,11 @@ export function ProgramsView({
               >
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                   <div style={{ minWidth: 0 }}>
-                    <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{selected.name}</h2>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{selected.name}</h2>
+                      {selected.isStoreApp && <span className="pill pill-accent">Microsoft Store</span>}
+                      {selected.isGhost && <span className="pill pill-warn">Запись-призрак</span>}
+                    </div>
                     <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
                       {selected.publisher ?? "Неизвестный издатель"}
                       {selected.version ? ` · Версия ${selected.version}` : ""}
@@ -406,7 +509,20 @@ export function ProgramsView({
                   </div>
                 </div>
 
-                {/* Drives distribution for this program */}
+                {selected.isGhost && selected.ghostReason && (
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 10,
+                      background: "var(--warn-soft)",
+                      color: "var(--warn)",
+                      fontSize: 12.5,
+                    }}
+                  >
+                    {selected.ghostReason}. Её можно безопасно убрать из списка установленных программ Windows.
+                  </div>
+                )}
+
                 {detail && detail.drives.length > 0 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                     <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Данные на дисках:</span>
@@ -425,7 +541,6 @@ export function ProgramsView({
                   </div>
                 )}
 
-                {/* Backup & leftover actions */}
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   <button
                     type="button"
@@ -461,7 +576,7 @@ export function ProgramsView({
                 </div>
 
                 <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  Связанные папки и возможные остатки (отметьте нужные — Atlas объясняет каждую связь):
+                  Связанные папки (галочки заранее не ставятся — выберите сами, что убрать):
                 </div>
 
                 <div className="list-panel">
@@ -494,7 +609,7 @@ export function ProgramsView({
                               {cand.suggestedBackup && (
                                 <span className="pill pill-accent">Профиль / сохранения</span>
                               )}
-                              {isReg && <span className="pill pill-muted">Реестр (только просмотр)</span>}
+                              {isReg && <span className="pill pill-muted">Запись Windows</span>}
                             </div>
                             <div className="row-sub" style={{ whiteSpace: "normal" }}>
                               {cand.reason}
@@ -543,8 +658,8 @@ export function ProgramsView({
 
       <ConfirmDialog
         open={confirmOpen}
-        title={`Обработка остатков «${selected?.name ?? ""}»`}
-        description="Перед очисткой проверьте список, причины совпадения и освобождаемый объём."
+        title={`Обработка папок «${selected?.name ?? ""}»`}
+        description="Перед очисткой проверьте список, причины совпадения и объём."
         items={selectedCandidates.map((c) => ({
           name: c.name,
           path: c.path,
@@ -556,6 +671,30 @@ export function ProgramsView({
         onModeChange={setActionMode}
         onConfirm={handleCleanupLeftovers}
         onCancel={() => setConfirmOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={ghostConfirmOpen}
+        title="Убрать запись-призрак?"
+        description="Файлы этой программы уже отсутствуют на диске. Atlas уберёт только зависшую строку из списка Windows."
+        items={
+          selected
+            ? [
+                {
+                  name: selected.name,
+                  path: selected.registryKey,
+                  reason: selected.ghostReason ?? "Программа отсутствует на диске",
+                  sizeBytes: 0,
+                },
+              ]
+            : []
+        }
+        totalBytes={0}
+        mode="delete"
+        allowModeSwitch={false}
+        confirmLabel="Убрать запись"
+        onConfirm={handleRemoveGhost}
+        onCancel={() => setGhostConfirmOpen(false)}
       />
     </>
   );

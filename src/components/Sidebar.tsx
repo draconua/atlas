@@ -20,6 +20,7 @@ interface SidebarProps {
   onOpenTreemap: () => void;
   quarantineCount: number;
   queueCount: number;
+  isAdmin: boolean;
 }
 
 const PRIMARY_ITEMS: { id: SectionId; label: string; icon: typeof Home }[] = [
@@ -41,6 +42,7 @@ export function Sidebar({
   onOpenTreemap,
   quarantineCount,
   queueCount,
+  isAdmin,
 }: SidebarProps) {
   return (
     <aside className="sidebar" aria-label="Разделы Atlas">
@@ -114,10 +116,14 @@ export function Sidebar({
 
       <div className="sidebar-footer">
         <div className="sidebar-footer-title">
-          <Shield size={13} style={{ color: "var(--ok)" }} />
-          Без облака и телеметрии
+          <Shield size={13} style={{ color: isAdmin ? "var(--warn)" : "var(--ok)" }} />
+          {isAdmin ? "Режим администратора" : "Без облака и телеметрии"}
         </div>
-        <div>Все данные хранятся рядом с Atlas в папке <span className="mono">data/</span>.</div>
+        <div>
+          {isAdmin
+            ? "Доступны системные разделы. Перетаскивание ярлыков Windows в этом режиме ограничивает."
+            : <>Все данные хранятся рядом с Atlas в папке <span className="mono">data/</span>.</>}
+        </div>
       </div>
     </aside>
   );
