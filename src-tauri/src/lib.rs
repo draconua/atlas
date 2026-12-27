@@ -22,9 +22,9 @@ pub struct AppState {
     pub settings: Mutex<AtlasSettings>,
     /// Tracks every path explicitly returned by a scan/inspection in this session
     /// so cleanup commands never operate on arbitrary un-scanned paths.
-    pub allowed_paths: Mutex<HashSet<String>>,
+    pub allowed_paths: Arc<Mutex<HashSet<String>>>,
     /// Tracks duplicate group membership so cleanup refuses removing every copy at once.
-    pub duplicate_groups: Mutex<HashMap<String, Vec<String>>>,
+    pub duplicate_groups: Arc<Mutex<HashMap<String, Vec<String>>>>,
     /// Serializes cleanup operations so concurrent calls cannot bypass duplicate protection.
     pub cleanup_lock: Arc<Mutex<()>>,
 }
@@ -140,12 +140,24 @@ async fn list_programs() -> Result<Vec<InstalledProgram>, String> {
 }
 
 #[tauri::command]
-fn inspect_program(state: State<'_, AppState>, program: InstalledProgram) -> ProgramDetail {
-    // Re-read program metadata from Windows instead of trusting UI-supplied paths/fields.
+fn inspect_program(state: State<'_, AppState>, program: InstalledProgram) -> Result<ProgramDetail, String> {
+    if program.id == "dropped" {
+        let detail = uninstaller::inspect_program(&program);
+        register_paths(
+            &state,
+            detail
+                .candidates
+                .iter()
+                .filter(|c| c.kind != "registry")
+                .map(|c| c.path.clone()),
+        );
+        return Ok(detail);
+    }
+    // Strictly re-read program metadata from Windows instead of trusting UI-supplied fields.
     let verified = uninstaller::list_installed_programs()
         .into_iter()
         .find(|p| p.id == program.id)
-        .unwrap_or(program);
+        .ok_or_else(|| "Программа не найдена в списке Windows (возможно, уже удалена)".to_string())?;
     let detail = uninstaller::inspect_program(&verified);
     register_paths(
         &state,
@@ -155,7 +167,7 @@ fn inspect_program(state: State<'_, AppState>, program: InstalledProgram) -> Pro
             .filter(|c| c.kind != "registry")
             .map(|c| c.path.clone()),
     );
-    detail
+    Ok(detail)
 }
 
 #[tauri::command]
@@ -338,21 +350,22 @@ async fn execute_cleanup(
     request: ExecuteCleanupRequest,
 ) -> Result<ExecuteCleanupResult, String> {
     let lock = Arc::clone(&state.cleanup_lock);
-    let allowed_snapshot: HashSet<String> = state
-        .allowed_paths
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let groups_snapshot: HashMap<String, Vec<String>> = state
-        .duplicate_groups
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
+    let allowed_ref = Arc::clone(&state.allowed_paths);
+    let groups_ref = Arc::clone(&state.duplicate_groups);
     let paths = state.paths.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        // Hold cleanup_lock across validation + execution so parallel requests cannot remove the last duplicate copy.
+        // Hold cleanup_lock across snapshot + validation + execution so newly discovered
+        // duplicate groups and concurrent requests are always seen consistently.
         let _cleanup_guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let allowed_snapshot: HashSet<String> = allowed_ref
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let groups_snapshot: HashMap<String, Vec<String>> = groups_ref
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
 
         for item in &request.items {
             if item.kind.as_deref() == Some("registry") {
@@ -558,8 +571,8 @@ pub fn run(paths: PortablePaths) {
     let state = AppState {
         paths,
         settings: Mutex::new(settings),
-        allowed_paths: Mutex::new(HashSet::new()),
-        duplicate_groups: Mutex::new(HashMap::new()),
+        allowed_paths: Arc::new(Mutex::new(HashSet::new())),
+        duplicate_groups: Arc::new(Mutex::new(HashMap::new())),
         cleanup_lock: Arc::new(Mutex::new(())),
     };
 

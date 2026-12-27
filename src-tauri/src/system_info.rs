@@ -595,35 +595,50 @@ try {
   $searcher = $session.CreateUpdateSearcher()
   $res = $searcher.Search("IsInstalled=0 and Type='Driver' and IsHidden=0")
   $toInstall = New-Object -ComObject Microsoft.Update.UpdateColl
+  $msgs = @()
   $skipped = 0
   foreach ($u in $res.Updates) {
     if ($ids -contains ([string]$u.Identity.UpdateID)) {
-      if (-not $u.EulaAccepted) { $u.AcceptEula() }
+      if (-not $u.EulaAccepted) {
+        $skipped++
+        $msgs += ("Требуется принять лицензию в Центре обновления Windows: " + $u.Title)
+        continue
+      }
       [void]$toInstall.Add($u)
     }
   }
-  $skipped = $ids.Count - $toInstall.Count
+  $missing = $ids.Count - ($toInstall.Count + $skipped)
+  if ($missing -gt 0) { $skipped += $missing }
   if ($toInstall.Count -eq 0) {
-    [PSCustomObject]@{ installed = 0; failed = $skipped; reboot = $false; messages = @('Выбранные обновления больше не найдены.') } | ConvertTo-Json -Compress
+    [PSCustomObject]@{ installed = 0; failed = $skipped; reboot = $false; messages = $msgs } | ConvertTo-Json -Compress
     exit 0
   }
   $downloader = $session.CreateUpdateDownloader()
   $downloader.Updates = $toInstall
   $dlRes = $downloader.Download()
-  if ($dlRes.ResultCode -ne 2 -and $dlRes.ResultCode -ne 3) {
-    [PSCustomObject]@{ installed = 0; failed = $toInstall.Count; reboot = $false; messages = @('Не удалось загрузить обновления из Windows Update.') } | ConvertTo-Json -Compress
+  $ready = New-Object -ComObject Microsoft.Update.UpdateColl
+  for ($i = 0; $i -lt $toInstall.Count; $i++) {
+    $u = $toInstall.Item($i)
+    if ($u.IsDownloaded) {
+      [void]$ready.Add($u)
+    } else {
+      $skipped++
+      $msgs += ("Не удалось загрузить: " + $u.Title)
+    }
+  }
+  if ($ready.Count -eq 0) {
+    [PSCustomObject]@{ installed = 0; failed = $skipped; reboot = $false; messages = $msgs } | ConvertTo-Json -Compress
     exit 0
   }
 
   $installer = $session.CreateUpdateInstaller()
-  $installer.Updates = $toInstall
+  $installer.Updates = $ready
   $inRes = $installer.Install()
 
   $okCount = 0
   $failCount = $skipped
-  $msgs = @()
-  for ($i = 0; $i -lt $toInstall.Count; $i++) {
-    $u = $toInstall.Item($i)
+  for ($i = 0; $i -lt $ready.Count; $i++) {
+    $u = $ready.Item($i)
     $r = $inRes.GetUpdateResult($i)
     if ($r.ResultCode -eq 2) {
       $okCount++
