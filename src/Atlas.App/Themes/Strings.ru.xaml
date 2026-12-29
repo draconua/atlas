@@ -2,12 +2,34 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <sys:String x:Key="AppSubtitle">Порядок в Windows</sys:String>
+    <sys:String x:Key="SideGroupMain">ОСНОВНОЕ</sys:String>
+    <sys:String x:Key="SideGroupSystem">СИСТЕМА</sys:String>
+    <sys:String x:Key="SideGroupSafety">ЗАЩИТА И ИСТОРИЯ</sys:String>
     <sys:String x:Key="NavOverview">Обзор</sys:String>
     <sys:String x:Key="NavPrograms">Программы</sys:String>
     <sys:String x:Key="NavSpaceMap">Карта пространства</sys:String>
     <sys:String x:Key="NavCleanup">Очистка и поиск</sys:String>
     <sys:String x:Key="NavStartup">Автозагрузка</sys:String>
     <sys:String x:Key="NavDrivers">Драйверы</sys:String>
+    <sys:String x:Key="NavActivation">Активация</sys:String>
+    <sys:String x:Key="ActSubtitle">Активация Windows и Office — Microsoft Activation Scripts (MAS). Откроется окно PowerShell с правами администратора.</sys:String>
+    <sys:String x:Key="ActRecommended">Рекомендуется</sys:String>
+    <sys:String x:Key="Act1Title">Активировать Windows</sys:String>
+    <sys:String x:Key="Act1Sub">HWID — цифровая лицензия, постоянная активация привязана к ПК</sys:String>
+    <sys:String x:Key="Act2Title">Активировать Office</sys:String>
+    <sys:String x:Key="Act2Sub">Ohook — постоянная локальная активация для всех версий Office</sys:String>
+    <sys:String x:Key="Act3Title">KMS38 — Windows до 2038</sys:String>
+    <sys:String x:Key="Act3Sub">Локальная офлайн-активация KMS со сроком действия до 2038 года</sys:String>
+    <sys:String x:Key="Act4Title">Online KMS — 180 дней</sys:String>
+    <sys:String x:Key="Act4Sub">Активация через онлайн-сервер KMS с продлением каждые 180 дней</sys:String>
+    <sys:String x:Key="Act5Title">Проверить статус активации</sys:String>
+    <sys:String x:Key="Act5Sub">Мгновенная проверка состояния лицензии прямо в Atlas без прав администратора</sys:String>
+    <sys:String x:Key="Act6Title">Полное меню MAS</sys:String>
+    <sys:String x:Key="Act6Sub">Интерактивное меню: смена редакций Windows и Office, диагностика и доп. режимы</sys:String>
+    <sys:String x:Key="ActRun">Запустить</sys:String>
+    <sys:String x:Key="ActCheck">Проверить</sys:String>
+    <sys:String x:Key="ActResultTitle">Состояние лицензии Windows</sys:String>
+    <sys:String x:Key="ActResultHint">Нажмите «Проверить», чтобы узнать текущий статус активации Windows.</sys:String>
     <sys:String x:Key="NavQuarantine">Карантин и копии</sys:String>
     <sys:String x:Key="NavJournal">Журнал</sys:String>
     <sys:String x:Key="FooterPortable">Портативный</sys:String>
@@ -15,6 +37,8 @@
     <sys:String x:Key="FooterAdminMode">Режим администратора</sys:String>
     <sys:String x:Key="FooterElevate">От администратора</sys:String>
     <sys:String x:Key="ToastClose">Закрыть</sys:String>
+    <sys:String x:Key="SwitchOnText">Вкл</sys:String>
+    <sys:String x:Key="SwitchOffText">Выкл</sys:String>
     <sys:String x:Key="DropTitle">Отпустите ярлык или файл программы</sys:String>
     <sys:String x:Key="DropSubtitle">Atlas определит программу, покажет её данные и поможет аккуратно удалить её с остатками</sys:String>
 </ResourceDictionary>

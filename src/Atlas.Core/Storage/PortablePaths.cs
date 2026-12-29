@@ -53,7 +53,9 @@ public sealed class PortablePaths
         Directory.CreateDirectory(BackupsDir);
     }
 
-    public static void AtomicWriteAllText(string targetPath, string content)
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
+
+    public static void AtomicWriteAllText(string targetPath, string content, bool flushToDisk = true)
     {
         var dir = Path.GetDirectoryName(targetPath);
         if (!string.IsNullOrEmpty(dir))
@@ -62,11 +64,13 @@ public sealed class PortablePaths
         var tempPath = targetPath + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            var bytes = new UTF8Encoding(false).GetBytes(content);
-            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            var bytes = Utf8NoBom.GetBytes(content);
+            var options = flushToDisk ? FileOptions.WriteThrough : FileOptions.None;
+            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 8192, options))
             {
                 fs.Write(bytes, 0, bytes.Length);
-                fs.Flush(true);
+                if (flushToDisk)
+                    fs.Flush(true);
             }
             File.Move(tempPath, targetPath, overwrite: true);
         }

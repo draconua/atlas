@@ -2,12 +2,34 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <sys:String x:Key="AppSubtitle">Windows Utility</sys:String>
+    <sys:String x:Key="SideGroupMain">WORKSPACE</sys:String>
+    <sys:String x:Key="SideGroupSystem">SYSTEM</sys:String>
+    <sys:String x:Key="SideGroupSafety">SAFETY &amp; LOGS</sys:String>
     <sys:String x:Key="NavOverview">Overview</sys:String>
     <sys:String x:Key="NavPrograms">Programs</sys:String>
     <sys:String x:Key="NavSpaceMap">Space Map</sys:String>
     <sys:String x:Key="NavCleanup">Cleanup &amp; Search</sys:String>
     <sys:String x:Key="NavStartup">Startup</sys:String>
     <sys:String x:Key="NavDrivers">Drivers</sys:String>
+    <sys:String x:Key="NavActivation">Activation</sys:String>
+    <sys:String x:Key="ActSubtitle">Windows and Office activation via Microsoft Activation Scripts (MAS). A PowerShell window will open with administrator rights.</sys:String>
+    <sys:String x:Key="ActRecommended">Recommended</sys:String>
+    <sys:String x:Key="Act1Title">Activate Windows</sys:String>
+    <sys:String x:Key="Act1Sub">HWID — permanent digital license linked to hardware</sys:String>
+    <sys:String x:Key="Act2Title">Activate Office</sys:String>
+    <sys:String x:Key="Act2Sub">Ohook — permanent local Office activation (all versions)</sys:String>
+    <sys:String x:Key="Act3Title">KMS38 — Windows up to 2038</sys:String>
+    <sys:String x:Key="Act3Sub">Offline KMS activation valid until 2038</sys:String>
+    <sys:String x:Key="Act4Title">Online KMS — 180 days</sys:String>
+    <sys:String x:Key="Act4Sub">Activation via online KMS server, renewed every 180 days</sys:String>
+    <sys:String x:Key="Act5Title">Check activation status</sys:String>
+    <sys:String x:Key="Act5Sub">Instant Windows license state check right in Atlas, no admin rights needed</sys:String>
+    <sys:String x:Key="Act6Title">Full MAS menu</sys:String>
+    <sys:String x:Key="Act6Sub">Interactive menu: Windows/Office edition switching, diagnostics, and more</sys:String>
+    <sys:String x:Key="ActRun">Run</sys:String>
+    <sys:String x:Key="ActCheck">Check</sys:String>
+    <sys:String x:Key="ActResultTitle">Windows license status</sys:String>
+    <sys:String x:Key="ActResultHint">Click "Check" to see the current Windows license state.</sys:String>
     <sys:String x:Key="NavQuarantine">Quarantine &amp; Backups</sys:String>
     <sys:String x:Key="NavJournal">Journal</sys:String>
     <sys:String x:Key="FooterPortable">Portable</sys:String>
@@ -15,6 +37,8 @@
     <sys:String x:Key="FooterAdminMode">Administrator</sys:String>
     <sys:String x:Key="FooterElevate">Run as Admin</sys:String>
     <sys:String x:Key="ToastClose">Close</sys:String>
+    <sys:String x:Key="SwitchOnText">On</sys:String>
+    <sys:String x:Key="SwitchOffText">Off</sys:String>
     <sys:String x:Key="DropTitle">Drop a shortcut or program file</sys:String>
     <sys:String x:Key="DropSubtitle">Atlas will identify the program, show its data, and help remove leftovers safely</sys:String>
 </ResourceDictionary>

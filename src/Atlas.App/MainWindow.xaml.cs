@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private CleanupView? _cleanupView;
     private StartupView? _startupView;
     private DriversView? _driversView;
+    private ActivationView? _activationView;
     private QuarantineView? _quarantineView;
     private JournalView? _journalView;
 
@@ -58,7 +59,7 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(this).Handle;
-            Win32Interop.ApplyDarkTitleBar(hwnd, 0x00191717, 0x00342D2D, 0x00F0EBEB);
+            Win32Interop.ApplyAtlasDarkTitleBar(hwnd);
         };
 
         _toastTimer.Tick += (_, _) =>
@@ -78,7 +79,7 @@ public partial class MainWindow : Window
         if (sender is RadioButton rb && rb.Tag is string lang)
         {
             Loc.ApplyLanguage(lang);
-            Services.Settings.Update(s => s with { Language = lang });
+            Services.Settings.UpdateBackground(s => s with { Language = lang });
             UpdatePrivilegeUi();
             ShowToast(lang == "en"
                 ? "Language switched to English (sidebar & dialogs updated)."
@@ -210,6 +211,12 @@ public partial class MainWindow : Window
                 NavDrivers.IsChecked = true;
                 _driversView ??= new DriversView(this);
                 ViewHost.Content = _driversView;
+                break;
+
+            case "Activation":
+                NavActivation.IsChecked = true;
+                _activationView ??= new ActivationView(this);
+                ViewHost.Content = _activationView;
                 break;
 
             case "Quarantine":

@@ -23,8 +23,10 @@ public enum CleanupMode
     DeletePermanent
 }
 
-public sealed class CleanupItem
+public sealed class CleanupItem : ObservableObject
 {
+    private bool _isSelected;
+
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..12];
     public CleanupCategory Category { get; init; }
     public string Path { get; init; } = "";
@@ -35,7 +37,11 @@ public sealed class CleanupItem
     public long SizeBytes { get; init; }
     public bool IsDirectory { get; init; }
     public DateTime LastModified { get; init; }
-    public bool IsSelected { get; set; }
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
     public string SizeFormatted => PortablePaths.FormatBytes(SizeBytes);
     public string DateFormatted => LastModified.Year >= 1980 ? LastModified.ToString("dd.MM.yyyy") : "";
 }

@@ -28,20 +28,20 @@
             </StackPanel>
         </Grid>
 
-        <!-- Category Sub-Tabs -->
-        <Border Grid.Row="1" Margin="0,0,0,8">
+        <!-- Category Sub-Tabs inside Recessed Track -->
+        <Border Grid.Row="1" Style="{StaticResource SubTabTrack}" HorizontalAlignment="Left" Margin="0,0,0,9">
             <WrapPanel>
-                <RadioButton x:Name="TabTemp" Content="Временные файлы" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" IsChecked="True" Checked="Tab_Changed" Tag="TempFiles"/>
-                <RadioButton x:Name="TabCache" Content="Кэши программ" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="AppCaches"/>
-                <RadioButton x:Name="TabWin" Content="Хвосты Windows" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="WindowsLeftovers"/>
-                <RadioButton x:Name="TabInstallers" Content="Установщики" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="OldInstallers"/>
-                <RadioButton x:Name="TabDuplicates" Content="Дубликаты" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="Duplicates"/>
-                <RadioButton x:Name="TabLarge" Content="Крупные файлы" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="LargeFiles"/>
-                <RadioButton x:Name="TabShortcuts" Content="Битые ярлыки" Style="{StaticResource SubTabButton}" Margin="0,0,4,4" GroupName="CleanTabs" Checked="Tab_Changed" Tag="BrokenShortcuts"/>
+                <RadioButton x:Name="TabTemp" Content="Временные файлы" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" IsChecked="True" Checked="Tab_Changed" Tag="TempFiles"/>
+                <RadioButton x:Name="TabCache" Content="Кэши программ" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="AppCaches"/>
+                <RadioButton x:Name="TabWin" Content="Хвосты Windows" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="WindowsLeftovers"/>
+                <RadioButton x:Name="TabInstallers" Content="Установщики" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="OldInstallers"/>
+                <RadioButton x:Name="TabDuplicates" Content="Дубликаты" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="Duplicates"/>
+                <RadioButton x:Name="TabLarge" Content="Крупные файлы" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="LargeFiles"/>
+                <RadioButton x:Name="TabShortcuts" Content="Битые ярлыки" Style="{StaticResource SubTabButton}" GroupName="CleanTabs" Checked="Tab_Changed" Tag="BrokenShortcuts"/>
             </WrapPanel>
         </Border>
 
-        <!-- Context Options & Progress (3 explicit non-overlapping columns!) -->
+        <!-- Context Options & Progress (3 explicit non-overlapping columns) -->
         <StackPanel Grid.Row="2" Margin="0,0,0,8">
             <Grid x:Name="OptionsBar" Margin="0,0,0,6">
                 <Grid.ColumnDefinitions>
@@ -63,7 +63,7 @@
 
                 <StackPanel x:Name="LargeSizePanel" Grid.Column="1" Orientation="Horizontal" Margin="0,0,12,0" Visibility="Collapsed">
                     <TextBlock Text="От:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0" FontSize="12"/>
-                    <ComboBox x:Name="MinSizeCombo" Width="105" SelectedIndex="1" SelectionChanged="MinSizeCombo_SelectionChanged">
+                    <ComboBox x:Name="MinSizeCombo" Width="110" SelectedIndex="1" SelectionChanged="MinSizeCombo_SelectionChanged">
                         <ComboBoxItem Content="100 МБ" Tag="104857600"/>
                         <ComboBoxItem Content="250 МБ" Tag="262144000"/>
                         <ComboBoxItem Content="500 МБ" Tag="524288000"/>
@@ -77,7 +77,7 @@
                 </StackPanel>
             </Grid>
 
-            <Border x:Name="ProgressPanel" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="10,7" Visibility="Collapsed">
+            <Border x:Name="ProgressPanel" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="5" Padding="10,7" Visibility="Collapsed">
                 <StackPanel>
                     <TextBlock x:Name="ProgressText" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
                     <ProgressBar IsIndeterminate="True" Margin="0,6,0,0"/>
@@ -86,29 +86,40 @@
         </StackPanel>
 
         <!-- Scrollable Results List -->
-        <Border Grid.Row="3" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" MinHeight="0">
+        <Border Grid.Row="3" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="7" ClipToBounds="True" MinHeight="0">
             <Grid MinHeight="0">
-                <TextBlock x:Name="EmptyText"
-                           Text="Загрузка..."
-                           Foreground="{StaticResource TextMutedBrush}"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           TextWrapping="Wrap"
-                           Margin="24"/>
+                <StackPanel x:Name="EmptyPanel"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Margin="24">
+                    <Border Width="40" Height="40" CornerRadius="10" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,10">
+                        <Path Data="M4,6 H16 M7,6 V4 H13 V6 M6,6 L7,16 H13 L14,6" Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock x:Name="EmptyText"
+                               Text="Загрузка..."
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"/>
+                </StackPanel>
 
                 <ListBox x:Name="ResultsList"
                          Background="Transparent"
                          BorderThickness="0"
                          Visibility="Collapsed"
-                         ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                         ItemContainerStyle="{StaticResource CheckRowListBoxItem}"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                          VirtualizingPanel.IsVirtualizing="True"
-                         VirtualizingPanel.VirtualizationMode="Recycling">
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel"
+                         VirtualizingPanel.CacheLength="1,1"
+                         VirtualizingPanel.CacheLengthUnit="Page">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Grid Background="Transparent">
-                                <Grid.ContextMenu>
+                            <Border Style="{StaticResource CheckableRowBorder}"
+                                    MouseLeftButtonDown="CleanupRow_MouseLeftButtonDown"
+                                    Tag="{Binding}">
+                                <Border.ContextMenu>
                                     <ContextMenu>
                                         <MenuItem Header="Открыть в Проводнике" Click="MenuReveal_Click" Tag="{Binding Path}"/>
                                         <MenuItem Header="Показать папку на карте" Click="MenuMap_Click" Tag="{Binding Path}"/>
@@ -116,40 +127,50 @@
                                         <Separator/>
                                         <MenuItem Header="В карантин" Click="MenuQuarantineOne_Click" Tag="{Binding}"/>
                                     </ContextMenu>
-                                </Grid.ContextMenu>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
+                                </Border.ContextMenu>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="3"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
 
-                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0" Click="ItemCheck_Click"/>
+                                    <Border x:Name="SelBar" Grid.Column="0" Background="{StaticResource AccentBrush}" Visibility="Collapsed"/>
 
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding GroupLabel}" FontSize="11" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,1">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Style.Triggers>
-                                                    <Trigger Property="Text" Value="">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </Trigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <TextBlock Text="{Binding DisplayName}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding Reason}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding Path}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
+                                    <CheckBox Grid.Column="1" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" Margin="10,0,10,0" Click="ItemCheck_Click"/>
 
-                                <TextBlock Grid.Column="2" Text="{Binding DateFormatted}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="12,0,12,0"/>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,7,8,7">
+                                        <TextBlock Text="{Binding GroupLabel}" FontSize="11" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,2">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <Trigger Property="Text" Value="">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding DisplayName}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Reason}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Path}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
 
-                                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding SizeFormatted}" FontSize="12.5" FontWeight="Medium" MinWidth="78" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Typography.NumeralAlignment="Tabular"/>
-                                    <Button Content="Папка" Style="{StaticResource GhostButton}" Padding="7,3" FontSize="11.5" Click="RevealItem_Click" Tag="{Binding Path}"/>
-                                </StackPanel>
-                            </Grid>
+                                    <TextBlock Grid.Column="3" Text="{Binding DateFormatted}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="12,0,12,0" Typography.NumeralAlignment="Tabular"/>
+
+                                    <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <TextBlock Text="{Binding SizeFormatted}" FontSize="12.5" FontWeight="Medium" MinWidth="78" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Typography.NumeralAlignment="Tabular"/>
+                                        <Button Content="Папка" Style="{StaticResource GhostButton}" Padding="7,3" FontSize="11.5" Click="RevealItem_Click" Tag="{Binding Path}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                    <Setter TargetName="SelBar" Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
@@ -162,7 +183,7 @@
                 Background="{StaticResource BgSurfaceBrush}"
                 BorderBrush="{StaticResource BorderStrongBrush}"
                 BorderThickness="1"
-                CornerRadius="6"
+                CornerRadius="7"
                 Padding="14,10">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -171,7 +192,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                     <TextBlock x:Name="QueueSummaryText" Text="В очереди на очистку: 0 объектов (0 Б)" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
-                    <TextBlock Text="Рекомендуется отправлять сомнительные файлы в карантин" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="Сомнительные файлы безопаснее сначала переносить в карантин" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

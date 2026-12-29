@@ -44,7 +44,9 @@ public sealed class AppServices : IDisposable
 
     public void Dispose()
     {
-        Lock.Dispose();
+        try { Winget.FlushPendingSave(); } catch { }
+        try { Settings.Save(); } catch { }
+        finally { Lock.Dispose(); }
     }
 }
 

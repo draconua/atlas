@@ -1,6 +1,7 @@
 <UserControl x:Class="Atlas.App.Views.ProgramsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Atlas.App.Views">
     <Grid Margin="22,18" MinHeight="0">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -19,36 +20,60 @@
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Margin="0,0,16,0">
                 <TextBlock Text="{DynamicResource NavPrograms}" FontSize="22" FontWeight="SemiBold"/>
-                <TextBlock x:Name="SubtitleText" Text="Загрузка..."
-                           FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+                <TextBlock x:Name="SubtitleText"
+                           Text="Загрузка..."
+                           FontSize="12"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Margin="0,3,0,0"
+                           TextTrimming="CharacterEllipsis"
+                           Typography.NumeralAlignment="Tabular"/>
             </StackPanel>
-            <Button x:Name="RefreshBtn" Grid.Column="1" Content="Обновить" Style="{StaticResource SecondaryButton}" VerticalAlignment="Center" Click="Refresh_Click"/>
+            <Button x:Name="RefreshBtn"
+                    Grid.Column="1"
+                    Content="Обновить"
+                    Style="{StaticResource SecondaryButton}"
+                    VerticalAlignment="Center"
+                    Click="Refresh_Click"/>
         </Grid>
 
-        <!-- Filter Tabs + Batch Toggle -->
-        <Grid Grid.Row="1" Margin="0,0,0,8">
+        <!-- Segmented Filter Sub-Tabs + Batch Toggle -->
+        <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <WrapPanel Grid.Column="0" VerticalAlignment="Center">
-                <RadioButton x:Name="FilterAll" Content="Все" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" IsChecked="True" Checked="Filter_Changed"/>
-                <RadioButton x:Name="FilterWin32" Content="Обычные" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
-                <RadioButton x:Name="FilterStore" Content="Store" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
-                <RadioButton x:Name="FilterGhost" Content="Битые" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
-                <RadioButton x:Name="FilterUninstalled" Content="Остатки" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
-                <RadioButton x:Name="FilterInstall" Content="Установка" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
-            </WrapPanel>
-            <ToggleButton x:Name="BatchModeToggle" Grid.Column="1" Content="Выбрать несколько" Style="{StaticResource CompactToggleButton}" VerticalAlignment="Center" Margin="10,0,0,0" Checked="BatchMode_Changed" Unchecked="BatchMode_Changed"/>
+            <Border Grid.Column="0" Style="{StaticResource SubTabTrack}" HorizontalAlignment="Left">
+                <WrapPanel VerticalAlignment="Center">
+                    <RadioButton x:Name="FilterAll" Content="Все" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" IsChecked="True" Checked="Filter_Changed"/>
+                    <RadioButton x:Name="FilterWin32" Content="Обычные" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
+                    <RadioButton x:Name="FilterStore" Content="Store" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
+                    <RadioButton x:Name="FilterGhost" Content="Битые" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
+                    <RadioButton x:Name="FilterUninstalled" Content="Остатки" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
+                    <RadioButton x:Name="FilterInstall" Content="Установка" Style="{StaticResource SubTabButton}" GroupName="ProgFilter" Checked="Filter_Changed"/>
+                </WrapPanel>
+            </Border>
+            <ToggleButton x:Name="BatchModeToggle"
+                          Grid.Column="1"
+                          Content="Выбрать несколько"
+                          Style="{StaticResource CompactToggleButton}"
+                          VerticalAlignment="Center"
+                          Margin="10,0,0,0"
+                          Checked="BatchMode_Changed"
+                          Unchecked="BatchMode_Changed"/>
         </Grid>
 
-        <!-- Search & Sort -->
+        <!-- Search & Sort (Installed Programs tabs) -->
         <Grid x:Name="SearchSortBar" Grid.Row="2" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="155"/>
+                <ColumnDefinition Width="165"/>
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="SearchBox" Grid.Column="0" Margin="0,0,10,0" Tag="Поиск программ..." TextChanged="Filter_Changed"/>
+            <TextBox x:Name="SearchBox"
+                     Grid.Column="0"
+                     Style="{StaticResource SearchTextBox}"
+                     Margin="0,0,10,0"
+                     Tag="Поиск по названию или издателю..."
+                     TextChanged="Filter_Changed"/>
             <ComboBox x:Name="SortCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="Filter_Changed">
                 <ComboBoxItem Content="По названию"/>
                 <ComboBoxItem Content="По размеру"/>
@@ -62,7 +87,7 @@
                 Background="{StaticResource BgSurfaceBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="1"
-                CornerRadius="6"
+                CornerRadius="7"
                 Padding="10,8"
                 Margin="0,0,0,10"
                 Visibility="Collapsed">
@@ -74,6 +99,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="ManualLeftoverBox"
                          Grid.Column="0"
+                         Style="{StaticResource SearchTextBox}"
                          Margin="0,0,8,0"
                          Tag="Название уже удалённой программы..."
                          KeyDown="ManualLeftoverBox_KeyDown"/>
@@ -82,7 +108,7 @@
             </Grid>
         </Border>
 
-        <!-- Split View -->
+        <!-- Split View (Installed & Leftovers) -->
         <Grid x:Name="SplitViewGrid" Grid.Row="4" MinHeight="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1.15*" MinWidth="350"/>
@@ -90,8 +116,13 @@
                 <ColumnDefinition Width="1*" MinWidth="340"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Scrollable List -->
-            <Border Grid.Column="0" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" MinHeight="0">
+            <!-- Scrollable Installed Programs List -->
+            <Border Grid.Column="0"
+                    Background="{StaticResource BgSurfaceBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    MinHeight="0">
                 <Grid MinHeight="0">
                     <ListBox x:Name="ProgramList"
                              Background="Transparent"
@@ -101,6 +132,9 @@
                              ScrollViewer.VerticalScrollBarVisibility="Auto"
                              VirtualizingPanel.IsVirtualizing="True"
                              VirtualizingPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.ScrollUnit="Pixel"
+                             VirtualizingPanel.CacheLength="1,1"
+                             VirtualizingPanel.CacheLengthUnit="Page"
                              SelectionChanged="ProgramList_SelectionChanged">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
@@ -119,42 +153,77 @@
                                     </Grid.ContextMenu>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="28"/>
+                                        <ColumnDefinition Width="32"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsBatchSelected, Mode=TwoWay}" Visibility="{Binding BatchCheckVisibility}" VerticalAlignment="Center" Margin="0,0,8,0" Click="BatchCheck_Click"/>
-                                    <Image Grid.Column="1" Source="{Binding Icon}" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+                                    <CheckBox Grid.Column="0"
+                                              IsChecked="{Binding IsBatchSelected, Mode=TwoWay}"
+                                              Visibility="{Binding BatchCheckVisibility}"
+                                              VerticalAlignment="Center"
+                                              Margin="0,0,8,0"
+                                              Click="BatchCheck_Click"/>
+
+                                    <Grid Grid.Column="1" Width="24" Height="24" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Border Background="{StaticResource BgElevatedBrush}"
+                                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="5"
+                                                Visibility="{Binding FallbackIconVisibility}">
+                                            <TextBlock Text="{Binding Initial}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"/>
+                                        </Border>
+                                        <Image Source="{Binding Icon}" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Grid>
+
                                     <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
-                                            <Border Background="#2E3640" CornerRadius="3" Padding="5,1" Margin="6,0,0,0" Visibility="{Binding StoreBadgeVisibility}">
-                                                <TextBlock Text="Store" FontSize="10" Foreground="#BAC8D8"/>
+                                            <Border Background="{StaticResource InfoBadgeBgBrush}" CornerRadius="3" Padding="5,1" Margin="6,0,0,0" Visibility="{Binding StoreBadgeVisibility}">
+                                                <TextBlock Text="Store" FontSize="10" Foreground="{StaticResource InfoBadgeTextBrush}"/>
                                             </Border>
-                                            <Border Background="#422C2A" CornerRadius="3" Padding="5,1" Margin="6,0,0,0" Visibility="{Binding GhostBadgeVisibility}">
-                                                <TextBlock Text="Битая" FontSize="10" Foreground="#E2A4A0"/>
+                                            <Border Background="{StaticResource DangerBadgeBgBrush}" CornerRadius="3" Padding="5,1" Margin="6,0,0,0" Visibility="{Binding GhostBadgeVisibility}">
+                                                <TextBlock Text="Битая" FontSize="10" Foreground="{StaticResource DangerBadgeTextBrush}"/>
                                             </Border>
-                                            <Border Background="#3A3124" CornerRadius="3" Padding="5,1" Margin="6,0,0,0" Visibility="{Binding UninstalledBadgeVisibility}">
-                                                <TextBlock Text="Удалена" FontSize="10" Foreground="#DFBA8A"/>
+                                            <Border Background="{StaticResource AccentBadgeBgBrush}" CornerRadius="3" Padding="5,1" Margin="6,0,0,0" Visibility="{Binding UninstalledBadgeVisibility}">
+                                                <TextBlock Text="Удалена" FontSize="10" Foreground="{StaticResource AccentBadgeTextBrush}"/>
                                             </Border>
                                         </StackPanel>
                                         <TextBlock Text="{Binding Subtitle}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                    <TextBlock Grid.Column="3" Text="{Binding SizeText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0" Typography.NumeralAlignment="Tabular"/>
+
+                                    <TextBlock Grid.Column="3"
+                                               Text="{Binding SizeText}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,0,0"
+                                               Typography.NumeralAlignment="Tabular"/>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <TextBlock x:Name="ListEmptyText"
-                               Foreground="{StaticResource TextMutedBrush}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               TextWrapping="Wrap"
-                               Margin="24"
-                               Visibility="Collapsed"/>
+                    <StackPanel x:Name="ListEmptyPanel"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="24"
+                                Visibility="Collapsed">
+                        <Border Width="38" Height="38" CornerRadius="10" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,10">
+                            <Path Data="M4,4 H9 V9 H4 Z M11,4 H16 V9 H11 Z M4,11 H9 V16 H4 Z M11,11 H16 V16 H11 Z" Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.3" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock x:Name="ListEmptyText"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"/>
+                    </StackPanel>
 
-                    <Border x:Name="LoadingOverlay" Background="#CC222226" Visibility="Collapsed">
+                    <Border x:Name="LoadingOverlay" Background="#CC212126" CornerRadius="7" Visibility="Collapsed">
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                             <ProgressBar Width="200" IsIndeterminate="True"/>
                             <TextBlock Text="Загрузка программ..." Foreground="{StaticResource TextSecondaryBrush}" Margin="0,10,0,0" HorizontalAlignment="Center"/>
@@ -164,14 +233,32 @@
             </Border>
 
             <!-- Right Inspector Card -->
-            <Border Grid.Column="2" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="14" MinHeight="0">
+            <Border Grid.Column="2"
+                    Background="{StaticResource BgSurfaceBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    Padding="15"
+                    MinHeight="0">
                 <Grid MinHeight="0">
-                    <TextBlock x:Name="EmptyCardHint"
-                               Text="Выберите программу или перетащите её ярлык в окно Atlas"
-                               Foreground="{StaticResource TextMutedBrush}"
-                               TextWrapping="Wrap"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"/>
+                    <StackPanel x:Name="EmptyCardHint"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="18">
+                        <Border Width="42" Height="42" CornerRadius="11" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,10">
+                            <Path Data="M4,4 H16 V16 H4 Z M8,8 H12 M8,11.5 H14" Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.3" Width="18" Height="18" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="Выберите программу слева"
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   HorizontalAlignment="Center"/>
+                        <TextBlock Text="или перетащите её ярлык прямо в окно Atlas"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   Margin="0,4,0,0"/>
+                    </StackPanel>
 
                     <Grid x:Name="CardPanel" Visibility="Collapsed" MinHeight="0">
                         <Grid.RowDefinitions>
@@ -184,36 +271,64 @@
                         </Grid.RowDefinitions>
 
                         <!-- Program Header -->
-                        <Grid Grid.Row="0" Margin="0,0,0,9">
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Image x:Name="CardIcon" Grid.Column="0" Width="38" Height="38" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                            <Border Grid.Column="0"
+                                    Width="44" Height="44"
+                                    CornerRadius="9"
+                                    Background="{StaticResource BgElevatedBrush}"
+                                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    Margin="0,0,12,0"
+                                    VerticalAlignment="Center">
+                                <Grid>
+                                    <TextBlock x:Name="CardFallbackInitial"
+                                               FontSize="16"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource AccentBrush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"/>
+                                    <Image x:Name="CardIcon" Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="CardName" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                <TextBlock x:Name="CardPublisher" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="CardName" FontSize="16.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="CardPublisher" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Grid>
 
                         <!-- Recently Uninstalled Banner -->
                         <Border x:Name="UninstalledBanner"
                                 Grid.Row="1"
-                                Background="#2E2820"
-                                BorderBrush="#6E5338"
+                                Background="{StaticResource AccentBadgeBgBrush}"
+                                BorderBrush="{StaticResource BorderAccentSubtleBrush}"
                                 BorderThickness="1"
-                                CornerRadius="5"
+                                CornerRadius="6"
                                 Padding="11,8"
-                                Margin="0,0,0,12"
+                                Margin="0,0,0,10"
                                 Visibility="Collapsed">
                             <Grid>
-                                <TextBlock Text="Программа удалена — можно доубрать остатки ниже" FontSize="12" Foreground="#E6CBA4" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                                <Button x:Name="DismissUninstalledBtn" Content="Скрыть" Style="{StaticResource GhostButton}" HorizontalAlignment="Right" Padding="6,2" FontSize="11.5" Click="DismissUninstalled_Click"/>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Программа удалена — можно доубрать остатки ниже" FontSize="12" Foreground="{StaticResource AccentBadgeTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                <Button x:Name="DismissUninstalledBtn" Grid.Column="1" Content="Скрыть" Style="{StaticResource GhostButton}" Padding="6,2" FontSize="11.5" Click="DismissUninstalled_Click"/>
                             </Grid>
                         </Border>
 
                         <!-- Metadata -->
-                        <Border x:Name="MetaCard" Grid.Row="2" Background="{StaticResource BgElevatedBrush}" CornerRadius="5" Padding="10,7" Margin="0,0,0,9">
+                        <Border x:Name="MetaCard"
+                                Grid.Row="2"
+                                Background="{StaticResource BgRecessedBrush}"
+                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="11,8"
+                                Margin="0,0,0,10">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
@@ -225,22 +340,22 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Версия:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,12,3" FontSize="12"/>
-                                <TextBlock x:Name="MetaVersion" Grid.Row="0" Grid.Column="1" FontSize="12" Margin="0,0,0,3"/>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Версия" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,14,4" FontSize="12"/>
+                                <TextBlock x:Name="MetaVersion" Grid.Row="0" Grid.Column="1" FontSize="12" Margin="0,0,0,4" Typography.NumeralAlignment="Tabular"/>
 
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Размер:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,12,3" FontSize="12"/>
-                                <TextBlock x:Name="MetaSize" Grid.Row="1" Grid.Column="1" FontSize="12" Margin="0,0,0,3"/>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Размер" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,14,4" FontSize="12"/>
+                                <TextBlock x:Name="MetaSize" Grid.Row="1" Grid.Column="1" FontSize="12" Margin="0,0,0,4" Typography.NumeralAlignment="Tabular"/>
 
-                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Тип:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,12,3" FontSize="12"/>
-                                <TextBlock x:Name="MetaSource" Grid.Row="2" Grid.Column="1" FontSize="12" Margin="0,0,0,3"/>
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Тип" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,14,4" FontSize="12"/>
+                                <TextBlock x:Name="MetaSource" Grid.Row="2" Grid.Column="1" FontSize="12" Margin="0,0,0,4"/>
 
-                                <TextBlock Grid.Row="3" Grid.Column="0" Text="Папка:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,12,0" FontSize="12"/>
-                                <TextBlock x:Name="MetaLocation" Grid.Row="3" Grid.Column="1" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="Папка" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,14,0" FontSize="12"/>
+                                <TextBlock x:Name="MetaLocation" Grid.Row="3" Grid.Column="1" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
                             </Grid>
                         </Border>
 
-                        <!-- Action Buttons (cleanly grouped: Uninstall actions vs Tools) -->
-                        <StackPanel x:Name="ActionButtonsPanel" Grid.Row="3" Margin="0,0,0,7">
+                        <!-- Action Buttons -->
+                        <StackPanel x:Name="ActionButtonsPanel" Grid.Row="3" Margin="0,0,0,8">
                             <WrapPanel Margin="0,0,0,5">
                                 <Button x:Name="UninstallBtn" Content="Удалить штатно" Style="{StaticResource PrimaryButton}" Padding="12,6" Margin="0,0,6,3" Click="Uninstall_Click"/>
                                 <Button x:Name="UninstallAllBtn" Content="Удалить всё" Style="{StaticResource DangerButton}" Padding="12,6" Margin="0,0,6,3" Click="UninstallAll_Click"/>
@@ -263,21 +378,26 @@
                             </Grid.RowDefinitions>
 
                             <Grid Grid.Row="0" Margin="0,2,0,6">
-                                <TextBlock x:Name="LeftoversHeader" Text="Остатки" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LeftoversHeader" Grid.Column="0" Text="Остатки" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button x:Name="SelectAllLeftoversBtn" Content="Выбрать все" Style="{StaticResource GhostButton}" Padding="6,2" FontSize="11.5" Visibility="Collapsed" Click="SelectAllLeftovers_Click"/>
                                     <Button x:Name="ClearLeftoversBtn" Content="Снять" Style="{StaticResource GhostButton}" Padding="6,2" FontSize="11.5" Visibility="Collapsed" Click="ClearLeftovers_Click"/>
                                 </StackPanel>
                             </Grid>
                             <ProgressBar x:Name="LeftoversProgress" Grid.Row="1" IsIndeterminate="True" Margin="0,0,0,6" Visibility="Collapsed"/>
 
-                            <Border Grid.Row="2" Background="{StaticResource BgWindowBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="5" MinHeight="0">
+                            <Border Grid.Row="2" Background="{StaticResource BgRecessedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" MinHeight="0">
                                 <Grid MinHeight="0">
                                     <TextBlock x:Name="LeftoversEmpty"
-                                               Text="Нажмите «Найти остатки»."
+                                               Text="Нажмите «Остатки», чтобы проверить хвосты в папках и реестре."
                                                Foreground="{StaticResource TextMutedBrush}"
                                                FontSize="12"
                                                TextWrapping="Wrap"
+                                               TextAlignment="Center"
                                                Margin="14"
                                                VerticalAlignment="Center"
                                                HorizontalAlignment="Center"/>
@@ -286,10 +406,13 @@
                                              BorderThickness="0"
                                              Visibility="Collapsed"
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                             VirtualizingPanel.IsVirtualizing="True"
+                                             VirtualizingPanel.VirtualizationMode="Recycling"
+                                             VirtualizingPanel.ScrollUnit="Pixel">
                                         <ListBox.ItemContainerStyle>
                                             <Style TargetType="ListBoxItem" BasedOn="{StaticResource AtlasListBoxItem}">
-                                                <Setter Property="Padding" Value="8,7"/>
+                                                <Setter Property="Padding" Value="9,7"/>
                                             </Style>
                                         </ListBox.ItemContainerStyle>
                                         <ListBox.ItemTemplate>
@@ -306,7 +429,7 @@
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,2,6,0" Click="LeftoverCheck_Click"/>
+                                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Top" Margin="0,1,7,0" Click="LeftoverCheck_Click"/>
                                                     <StackPanel Grid.Column="1">
                                                         <StackPanel Orientation="Horizontal">
                                                             <TextBlock Text="{Binding DisplayName}" FontWeight="Medium" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
@@ -324,8 +447,8 @@
                             </Border>
                         </Grid>
 
-                        <!-- Leftover Actions (2 clean rows — zero overlap at any card width) -->
-                        <StackPanel Grid.Row="5" Margin="0,7,0,0">
+                        <!-- Leftover Actions -->
+                        <StackPanel Grid.Row="5" Margin="0,8,0,0">
                             <TextBlock x:Name="LeftoverSelectionInfo" Text="Выбрано: 0" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,5"/>
                             <WrapPanel HorizontalAlignment="Right">
                                 <Button x:Name="LeftoverQuarantineBtn" Content="В карантин" Style="{StaticResource SecondaryButton}" Padding="10,5" FontSize="12" Margin="0,0,6,4" IsEnabled="False" Click="LeftoverQuarantine_Click"/>
@@ -338,85 +461,296 @@
             </Border>
         </Grid>
 
-        <!-- Winget Batch Installer Panel (shown on "Установка" tab) -->
+        <!-- Categorized Winget Batch Installer Panel (shown on "Установка" tab) -->
         <Grid x:Name="InstallPanel" Grid.Row="4" Visibility="Collapsed" MinHeight="0">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Preset / Catalog Toolbar -->
-            <Grid Grid.Row="0" Margin="0,0,0,10">
+            <!-- Row 0: Instant Filter / Winget Search + Preset Actions (2 non-overlapping columns) -->
+            <Grid Grid.Row="0" Margin="0,0,0,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Grid Grid.Column="0" Margin="0,0,12,0">
+                <Grid Grid.Column="0" Margin="0,0,10,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="CatalogSearchBox" Grid.Column="0" Margin="0,0,6,0" Tag="Найти программу в каталоге Winget..." KeyDown="CatalogSearchBox_KeyDown"/>
-                    <Button x:Name="CatalogSearchBtn" Grid.Column="1" Content="Найти" Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" Click="CatalogSearch_Click"/>
-                    <Button x:Name="BackToPresetBtn" Grid.Column="2" Content="Назад к набору" Style="{StaticResource GhostButton}" Visibility="Collapsed" Click="BackToPreset_Click"/>
+                    <TextBox x:Name="CatalogSearchBox"
+                             Grid.Column="0"
+                             Style="{StaticResource SearchTextBox}"
+                             Margin="0,0,6,0"
+                             Tag="Быстрый фильтр или поиск в Winget (Enter)..."
+                             TextChanged="CatalogSearchBox_TextChanged"
+                             KeyDown="CatalogSearchBox_KeyDown"/>
+                    <Button x:Name="CatalogSearchBtn"
+                            Grid.Column="1"
+                            Content="В Winget"
+                            ToolTip="Искать программу в онлайн-каталоге Winget"
+                            Style="{StaticResource SecondaryButton}"
+                            Padding="11,6"
+                            FontSize="12"
+                            Margin="0,0,4,0"
+                            Click="CatalogSearch_Click"/>
+                    <Button x:Name="BackToPresetBtn"
+                            Grid.Column="2"
+                            Content="← К набору"
+                            Style="{StaticResource GhostButton}"
+                            Padding="8,5"
+                            FontSize="12"
+                            Visibility="Collapsed"
+                            Click="BackToPreset_Click"/>
                 </Grid>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="CapturePcBtn" Content="Снять с этого ПК" Style="{StaticResource SecondaryButton}" Padding="10,6" FontSize="12" Margin="0,0,6,0" Click="CapturePc_Click"/>
-                    <Button x:Name="SelectMissingBtn" Content="Неустановленные" Style="{StaticResource SecondaryButton}" Padding="10,6" FontSize="12" Margin="0,0,4,0" Click="SelectMissing_Click"/>
-                    <Button x:Name="ClearPresetSelectionBtn" Content="Снять" Style="{StaticResource GhostButton}" Padding="8,5" FontSize="12" Click="ClearPresetSelection_Click"/>
+                    <Button x:Name="TopUpDefaultsBtn"
+                            Content="+ Каталог"
+                            ToolTip="Пополнить набор стандартными программами Atlas"
+                            Style="{StaticResource GhostButton}"
+                            Padding="8,5"
+                            FontSize="12"
+                            Margin="0,0,4,0"
+                            Click="TopUpDefaults_Click"/>
+                    <Button x:Name="CapturePcBtn"
+                            Content="С этого ПК"
+                            ToolTip="Добавить установленные на этом ПК программы в набор"
+                            Style="{StaticResource SecondaryButton}"
+                            Padding="10,6"
+                            FontSize="12"
+                            Margin="0,0,6,0"
+                            Click="CapturePc_Click"/>
+                    <Button x:Name="SelectMissingBtn"
+                            Content="Неустановленные"
+                            ToolTip="Выбрать неустановленные программы в текущей категории"
+                            Style="{StaticResource SecondaryButton}"
+                            Padding="10,6"
+                            FontSize="12"
+                            Margin="0,0,4,0"
+                            Click="SelectMissing_Click"/>
+                    <Button x:Name="ClearPresetSelectionBtn"
+                            Content="Снять"
+                            Style="{StaticResource GhostButton}"
+                            Padding="8,5"
+                            FontSize="12"
+                            Click="ClearPresetSelection_Click"/>
                 </StackPanel>
             </Grid>
 
-            <!-- Preset / Search List -->
-            <Border Grid.Row="1" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" MinHeight="0">
+            <!-- Row 1: Category Filter Pills -->
+            <WrapPanel x:Name="CategoryPillsPanel" Grid.Row="1" Margin="0,0,0,6"/>
+
+            <!-- Row 2: Virtualized Categorized Preset List / Online Catalog Search List -->
+            <Border Grid.Row="2"
+                    Background="{StaticResource BgSurfaceBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    ClipToBounds="True"
+                    MinHeight="0">
                 <Grid MinHeight="0">
                     <ListBox x:Name="PresetList"
                              Background="Transparent"
                              BorderThickness="0"
-                             ItemContainerStyle="{StaticResource AtlasListBoxItem}"
+                             ItemContainerStyle="{StaticResource CheckRowListBoxItem}"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0" Click="PresetCheck_Click"/>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
-                                            <Border Background="{StaticResource BgElevatedBrush}" CornerRadius="3" Padding="6,1" Margin="8,0,0,0">
-                                                <TextBlock Text="{Binding Category}" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}"/>
-                                            </Border>
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.ScrollUnit="Pixel"
+                             VirtualizingPanel.CacheLength="1,1"
+                             VirtualizingPanel.CacheLengthUnit="Page">
+                        <ListBox.Resources>
+                            <!-- Category Section Header Row -->
+                            <DataTemplate DataType="{x:Type local:PresetCategoryHeaderVm}">
+                                <Border Background="#1B1B21"
+                                        BorderBrush="#2C2C35"
+                                        BorderThickness="0,1,0,1"
+                                        Padding="14,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0"
+                                                    Orientation="Horizontal"
+                                                    VerticalAlignment="Center"
+                                                    Background="Transparent"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonDown="CategoryHeader_MouseLeftButtonDown"
+                                                    Tag="{Binding}">
+                                            <TextBlock Text="{Binding ChevronText}"
+                                                       Width="14"
+                                                       FontSize="11.5"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       VerticalAlignment="Center"/>
+                                            <Border Width="9" Height="9"
+                                                    CornerRadius="2.5"
+                                                    Background="{Binding AccentSwatch}"
+                                                    VerticalAlignment="Center"
+                                                    Margin="2,0,9,0"/>
+                                            <TextBlock Text="{Binding CategoryName}"
+                                                       FontSize="12.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding SummaryText}"
+                                                       FontSize="11.5"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       Margin="10,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       Typography.NumeralAlignment="Tabular"/>
                                         </StackPanel>
-                                        <TextBlock Text="{Binding IdLine}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-                                    <Border Grid.Column="2" Background="#25342B" CornerRadius="3" Padding="7,2" Margin="6,0" VerticalAlignment="Center" Visibility="{Binding InstalledBadgeVisibility}">
-                                        <TextBlock Text="Установлено" FontSize="10.5" Foreground="#8DC49E"/>
-                                    </Border>
-                                    <TextBlock Grid.Column="3" Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource AccentBrush}" Margin="6,0" VerticalAlignment="Center" Visibility="{Binding StatusVisibility}"/>
-                                    <Button Grid.Column="4" Content="Убрать" Style="{StaticResource GhostButton}" Padding="7,3" FontSize="11.5" VerticalAlignment="Center" Click="RemoveFromPreset_Click" Tag="{Binding}"/>
-                                </Grid>
+
+                                        <Button Grid.Column="1"
+                                                Content="{Binding ToggleActionText}"
+                                                Style="{StaticResource GhostButton}"
+                                                Padding="8,2"
+                                                FontSize="11.5"
+                                                VerticalAlignment="Center"
+                                                Click="ToggleCategorySelection_Click"
+                                                Tag="{Binding}"/>
+                                    </Grid>
+                                </Border>
                             </DataTemplate>
-                        </ListBox.ItemTemplate>
+
+                            <!-- App Row -->
+                            <DataTemplate DataType="{x:Type local:PresetRowVm}">
+                                <Border Style="{StaticResource CheckableRowBorder}"
+                                        MouseLeftButtonDown="PresetRow_MouseLeftButtonDown"
+                                        Tag="{Binding}">
+                                    <Grid MinHeight="50">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="3"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border x:Name="SelBar"
+                                                Grid.Column="0"
+                                                Background="{StaticResource AccentBrush}"
+                                                Visibility="Collapsed"/>
+
+                                        <CheckBox Grid.Column="1"
+                                                  IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  VerticalAlignment="Center"
+                                                  Margin="11,0,10,0"
+                                                  Click="PresetCheck_Click"
+                                                  Tag="{Binding}"/>
+
+                                        <!-- Category-Tinted Monogram Tile -->
+                                        <Border Grid.Column="2"
+                                                Width="32" Height="32"
+                                                CornerRadius="7"
+                                                Background="{Binding AvatarBg}"
+                                                BorderBrush="{Binding AvatarBorder}"
+                                                BorderThickness="1"
+                                                VerticalAlignment="Center"
+                                                Margin="0,7,11,7">
+                                            <TextBlock Text="{Binding Monogram}"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{Binding AvatarFg}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"/>
+                                        </Border>
+
+                                        <!-- Title + Human Description -->
+                                        <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="0,6,10,6">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Name}"
+                                                           FontSize="13"
+                                                           FontWeight="Medium"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <Border Background="{StaticResource InfoBadgeBgBrush}"
+                                                        CornerRadius="3"
+                                                        Padding="5,1"
+                                                        Margin="7,0,0,0"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="{Binding StoreBadgeVisibility}">
+                                                    <TextBlock Text="Store" FontSize="10" Foreground="{StaticResource InfoBadgeTextBrush}"/>
+                                                </Border>
+                                                <Border Background="{StaticResource BgElevatedBrush}"
+                                                        CornerRadius="3"
+                                                        Padding="6,1"
+                                                        Margin="7,0,0,0"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="{Binding CategoryPillVisibility}">
+                                                    <TextBlock Text="{Binding Category}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding SubtitleLine}"
+                                                       ToolTip="{Binding PackageIdTooltip}"
+                                                       FontSize="11.5"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       Margin="0,1,0,0"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+
+                                        <!-- Installed Badge -->
+                                        <Border Grid.Column="4"
+                                                Background="{StaticResource SuccessBadgeBgBrush}"
+                                                CornerRadius="4"
+                                                Padding="8,2.5"
+                                                Margin="6,0"
+                                                VerticalAlignment="Center"
+                                                Visibility="{Binding InstalledBadgeVisibility}">
+                                            <TextBlock Text="Установлено" FontSize="10.5" Foreground="{StaticResource SuccessBadgeTextBrush}"/>
+                                        </Border>
+
+                                        <!-- Live Install Status -->
+                                        <TextBlock Grid.Column="5"
+                                                   Text="{Binding StatusText}"
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource AccentBrush}"
+                                                   Margin="6,0"
+                                                   VerticalAlignment="Center"
+                                                   Visibility="{Binding StatusVisibility}"/>
+
+                                        <!-- Subtle Remove Button -->
+                                        <Button Grid.Column="6"
+                                                Content="×"
+                                                ToolTip="Убрать из набора"
+                                                Style="{StaticResource GhostButton}"
+                                                Padding="8,3"
+                                                Margin="2,0,8,0"
+                                                FontSize="14"
+                                                VerticalAlignment="Center"
+                                                Click="RemoveFromPreset_Click"
+                                                Tag="{Binding}"/>
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                        <Setter TargetName="SelBar" Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.Resources>
                     </ListBox>
 
+                    <!-- Online Winget Catalog Search Results -->
                     <ListBox x:Name="CatalogResultsList"
                              Background="Transparent"
                              BorderThickness="0"
                              Visibility="Collapsed"
                              ItemContainerStyle="{StaticResource AtlasListBoxItem}"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.ScrollUnit="Pixel">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid>
@@ -441,13 +775,21 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <TextBlock x:Name="InstallEmptyText"
-                               Foreground="{StaticResource TextMutedBrush}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               Visibility="Collapsed"/>
+                    <StackPanel x:Name="InstallEmptyPanel"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="24"
+                                Visibility="Collapsed">
+                        <Border Width="38" Height="38" CornerRadius="10" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,10">
+                            <Path Data="M10,3 V13 M6,9 L10,13 L14,9 M4,16 H16" Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.4" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock x:Name="InstallEmptyText"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"/>
+                    </StackPanel>
 
-                    <Border x:Name="InstallBusyOverlay" Background="#CC222226" Visibility="Collapsed">
+                    <Border x:Name="InstallBusyOverlay" Background="#CC212126" Visibility="Collapsed">
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                             <ProgressBar Width="220" IsIndeterminate="True"/>
                             <TextBlock x:Name="InstallBusyText" Text="Проверка установленных программ..." Foreground="{StaticResource TextSecondaryBrush}" Margin="0,10,0,0" HorizontalAlignment="Center"/>
@@ -456,8 +798,14 @@
                 </Grid>
             </Border>
 
-            <!-- Install Footer -->
-            <Border Grid.Row="2" Margin="0,10,0,0" Background="{StaticResource BgSurfaceBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="14,9">
+            <!-- Row 3: Install Footer -->
+            <Border Grid.Row="3"
+                    Margin="0,10,0,0"
+                    Background="{StaticResource BgSurfaceBrush}"
+                    BorderBrush="{StaticResource BorderStrongBrush}"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    Padding="14,10">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -465,6 +813,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
                         <TextBlock x:Name="InstallFooterText" Text="Выберите программы для установки" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+                        <TextBlock x:Name="InstallFooterSubText" Text="Установка проходит тихо через официальный каталог Winget, без рекламы и лишних надстроек" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                         <ProgressBar x:Name="InstallProgressBar" Margin="0,6,0,0" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -482,8 +831,8 @@
                 Background="{StaticResource BgSurfaceBrush}"
                 BorderBrush="{StaticResource AccentBrush}"
                 BorderThickness="1"
-                CornerRadius="6"
-                Padding="14,9"
+                CornerRadius="7"
+                Padding="14,10"
                 Visibility="Collapsed">
             <Grid>
                 <Grid.ColumnDefinitions>

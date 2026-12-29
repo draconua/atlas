@@ -19,6 +19,7 @@ public sealed class JournalService
 {
     private readonly PortablePaths _paths;
     private readonly object _writeLock = new();
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -44,11 +45,11 @@ public sealed class JournalService
         );
 
         var line = JsonSerializer.Serialize(entry, JsonOpts) + Environment.NewLine;
+        var bytes = Utf8NoBom.GetBytes(line);
         lock (_writeLock)
         {
             _paths.EnsureDirectories();
-            using var fs = new FileStream(_paths.JournalFile, FileMode.Append, FileAccess.Write, FileShare.Read);
-            var bytes = new UTF8Encoding(false).GetBytes(line);
+            using var fs = new FileStream(_paths.JournalFile, FileMode.Append, FileAccess.Write, FileShare.Read, 4096);
             fs.Write(bytes, 0, bytes.Length);
             fs.Flush(true);
         }

@@ -49,12 +49,17 @@ public partial class QuarantineView : UserControl
     {
         QuarantineList.Visibility = Visibility.Collapsed;
         BackupsList.Visibility = Visibility.Collapsed;
-        EmptyText.Visibility = Visibility.Collapsed;
+        EmptyPanel.Visibility = Visibility.Collapsed;
         PurgeAllBtn.Visibility = _tab == "Quarantine" ? Visibility.Visible : Visibility.Collapsed;
+
+        var qRaw = _main.Services.Quarantine.ListItems();
+        var bRaw = _main.Services.Backups.ListBackups();
+        TabQuarantine.Content = qRaw.Count > 0 ? $"Карантин ({qRaw.Count})" : "Карантин";
+        TabBackups.Content = bRaw.Count > 0 ? $"Копии настроек ({bRaw.Count})" : "Копии настроек";
 
         if (_tab == "Quarantine")
         {
-            var items = _main.Services.Quarantine.ListItems()
+            var items = qRaw
                 .Select(i => new QuarantineRowVm
                 {
                     Id = i.Id,
@@ -67,7 +72,7 @@ public partial class QuarantineView : UserControl
             PurgeAllBtn.IsEnabled = items.Count > 0;
             if (items.Count == 0)
             {
-                EmptyText.Visibility = Visibility.Visible;
+                EmptyPanel.Visibility = Visibility.Visible;
                 EmptyText.Text = "Карантин пуст.";
             }
             else
@@ -78,7 +83,7 @@ public partial class QuarantineView : UserControl
         }
         else
         {
-            var backups = _main.Services.Backups.ListBackups()
+            var backups = bRaw
                 .Select(b => new BackupRowVm
                 {
                     Id = b.Id,
@@ -90,7 +95,7 @@ public partial class QuarantineView : UserControl
 
             if (backups.Count == 0)
             {
-                EmptyText.Visibility = Visibility.Visible;
+                EmptyPanel.Visibility = Visibility.Visible;
                 EmptyText.Text = "Сохранённых копий настроек пока нет. Их можно создавать в карточке любой программы.";
             }
             else

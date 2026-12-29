@@ -378,12 +378,23 @@ public sealed class CoreTests : IDisposable
     public void WingetService_ValidatesIdsParsesExportAndPersistsPreset()
     {
         Assert.True(WingetService.IsValidPackageId("Google.Chrome"));
+        Assert.True(WingetService.IsValidPackageId("Notepad++.Notepad++"));
         Assert.True(WingetService.IsValidPackageId("9NKSQGP7F2NH"));
         Assert.False(WingetService.IsValidPackageId("bad id; rm -rf /"));
-        Assert.False(WingetService.IsValidPackageId("--force")); // starts with '-' is rejected by regex? Wait let's test!
+        Assert.False(WingetService.IsValidPackageId("--force"));
         Assert.True(WingetService.IsValidSource("winget"));
         Assert.True(WingetService.IsValidSource("msstore"));
         Assert.False(WingetService.IsValidSource("custom"));
+
+        var defaults = WingetService.CreateDefaultPreset();
+        Assert.True(defaults.Count >= 65);
+        Assert.All(defaults, d =>
+        {
+            Assert.True(WingetService.IsValidPackageId(d.Id), $"Invalid package id: {d.Id}");
+            Assert.True(WingetService.IsValidSource(d.Source), $"Invalid source: {d.Source}");
+            Assert.False(string.IsNullOrWhiteSpace(d.Category));
+            Assert.False(string.IsNullOrWhiteSpace(d.Description));
+        });
 
         Assert.True(WingetService.IsSystemRuntimeId("Microsoft.VCRedist.2015+.x64"));
         Assert.False(WingetService.IsSystemRuntimeId("Valve.Steam"));
@@ -423,6 +434,58 @@ public sealed class CoreTests : IDisposable
         File.WriteAllText(svc.PresetFilePath, "{corrupt");
         Assert.Empty(svc.LoadPreset());
         Assert.Equal("{corrupt", File.ReadAllText(svc.PresetFilePath));
+    }
+
+    [Fact]
+    public void WingetService_UpgradesV1PresetAndFlushesDebouncedSaves()
+    {
+        var svc = new WingetService(_paths, _journal);
+        var settings = new SettingsStore(_paths);
+
+        // Simulate legacy v1 preset with old category name and only 2 apps
+        svc.SavePreset([
+            new AppPresetItem { Id = "Google.Chrome", Name = "Google Chrome", Category = "Браузер и общение", Source = "winget", IsSelected = true },
+            new AppPresetItem { Id = "Custom.Tool", Name = "My Tool", Category = "Добавленные", Source = "winget", IsSelected = true }
+        ]);
+        Assert.Equal(0, settings.Current.PresetCatalogVersion);
+
+        var upgraded = svc.LoadAndUpgradePreset(settings);
+        Assert.True(upgraded.Count > 60);
+        var chrome = upgraded.Single(i => i.Id == "Google.Chrome");
+        Assert.Equal(WingetService.CatBrowsers, chrome.Category);
+        Assert.True(chrome.IsSelected);
+        Assert.False(string.IsNullOrWhiteSpace(chrome.Description));
+
+        var sevenZip = upgraded.Single(i => i.Id == "7zip.7zip");
+        Assert.False(sevenZip.IsSelected); // Newly merged built-in apps stay unchecked!
+
+        var custom = upgraded.Single(i => i.Id == "Custom.Tool");
+        Assert.True(custom.IsSelected);
+
+        // Debounced save + synchronous flush must persist immediately without data loss
+        sevenZip.IsSelected = true;
+        svc.ScheduleSavePreset(upgraded, delayMs: 5000);
+        svc.FlushPendingSave();
+
+        var afterFlush = svc.LoadPreset();
+        Assert.True(afterFlush.Single(i => i.Id == "7zip.7zip").IsSelected);
+
+        // Synchronous SavePreset after ScheduleSavePreset must never be overwritten by an older delayed task
+        svc.ScheduleSavePreset([new AppPresetItem { Id = "7zip.7zip", Name = "7-Zip", Category = WingetService.CatFilesOffice, Source = "winget", IsSelected = false }], delayMs: 80);
+        svc.SavePreset([new AppPresetItem { Id = "7zip.7zip", Name = "7-Zip", Category = WingetService.CatFilesOffice, Source = "winget", IsSelected = true }]);
+        Thread.Sleep(150);
+        Assert.True(svc.LoadPreset().Single().IsSelected);
+
+        // Null array elements must be skipped without discarding valid entries
+        File.WriteAllText(svc.PresetFilePath, "[null, {\"Id\":\"Valve.Steam\",\"Name\":\"Steam\",\"Source\":\"winget\",\"IsSelected\":true}]");
+        Assert.Single(svc.LoadPreset());
+
+        // Whitespace empty array "[ ]" must remain empty and still advance catalog version
+        var settings2 = new SettingsStore(_paths);
+        settings2.Update(s => s with { PresetCatalogVersion = 0 });
+        File.WriteAllText(svc.PresetFilePath, " [ \n ] ");
+        Assert.Empty(svc.LoadAndUpgradePreset(settings2));
+        Assert.Equal(WingetService.CurrentCatalogVersion, settings2.Current.PresetCatalogVersion);
     }
 
     [Fact]

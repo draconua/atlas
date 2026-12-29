@@ -322,8 +322,8 @@ public sealed class StartupService
             catch { }
             finally
             {
-                ReleaseCom(root);
-                ReleaseCom(service);
+                Win32Interop.ReleaseComObject(root);
+                Win32Interop.ReleaseComObject(service);
             }
 
             return results
@@ -396,7 +396,7 @@ public sealed class StartupService
                         }
                         finally
                         {
-                            ReleaseCom(trig);
+                            Win32Interop.ReleaseComObject(trig);
                         }
                     }
 
@@ -423,7 +423,7 @@ public sealed class StartupService
                         }
                         finally
                         {
-                            ReleaseCom(act);
+                            Win32Interop.ReleaseComObject(act);
                         }
                     }
 
@@ -446,18 +446,18 @@ public sealed class StartupService
                 catch { }
                 finally
                 {
-                    ReleaseCom(actions);
-                    ReleaseCom(triggers);
-                    ReleaseCom(regInfo);
-                    ReleaseCom(def);
-                    ReleaseCom(task);
+                    Win32Interop.ReleaseComObject(actions);
+                    Win32Interop.ReleaseComObject(triggers);
+                    Win32Interop.ReleaseComObject(regInfo);
+                    Win32Interop.ReleaseComObject(def);
+                    Win32Interop.ReleaseComObject(task);
                 }
             }
         }
         catch { }
         finally
         {
-            ReleaseCom(tasks);
+            Win32Interop.ReleaseComObject(tasks);
         }
 
         dynamic? subFolders = null;
@@ -476,14 +476,14 @@ public sealed class StartupService
                 }
                 finally
                 {
-                    ReleaseCom(sub);
+                    Win32Interop.ReleaseComObject(sub);
                 }
             }
         }
         catch { }
         finally
         {
-            ReleaseCom(subFolders);
+            Win32Interop.ReleaseComObject(subFolders);
         }
     }
 
@@ -522,9 +522,9 @@ public sealed class StartupService
         }
         finally
         {
-            ReleaseCom(task);
-            ReleaseCom(folder);
-            ReleaseCom(service);
+            Win32Interop.ReleaseComObject(task);
+            Win32Interop.ReleaseComObject(folder);
+            Win32Interop.ReleaseComObject(service);
         }
     }
 
@@ -736,51 +736,9 @@ public sealed class StartupService
         return new OperationResult(false, $"Не удалось {(start ? "запустить" : "остановить")} службу «{item.DisplayName}» (код {exitCode}). {err}".Trim());
     }
 
-    private static Encoding GetOemEncodingSafe()
-    {
-        try
-        {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            return Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
-        }
-        catch
-        {
-            return Encoding.UTF8;
-        }
-    }
-
-    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunScAsync(string[] arguments, CancellationToken ct)
+    private static Task<(int ExitCode, string StdOut, string StdErr)> RunScAsync(string[] arguments, CancellationToken ct)
     {
         var scPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "sc.exe");
-        var oemEnc = GetOemEncodingSafe();
-        var psi = new ProcessStartInfo
-        {
-            FileName = scPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = oemEnc,
-            StandardErrorEncoding = oemEnc
-        };
-        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
-
-        using var proc = Process.Start(psi);
-        if (proc is null)
-            return (-1, "", "Не удалось запустить sc.exe");
-
-        var outTask = proc.StandardOutput.ReadToEndAsync(ct);
-        var errTask = proc.StandardError.ReadToEndAsync(ct);
-        await Task.WhenAll(outTask, errTask);
-        await proc.WaitForExitAsync(ct);
-        return (proc.ExitCode, outTask.Result, errTask.Result);
-    }
-
-    private static void ReleaseCom(object? obj)
-    {
-        if (obj is not null && Marshal.IsComObject(obj))
-        {
-            try { Marshal.FinalReleaseComObject(obj); } catch { }
-        }
+        return ProcessRunner.RunHiddenAsync(scPath, arguments, ProcessRunner.GetOemEncodingSafe(), ct);
     }
 }

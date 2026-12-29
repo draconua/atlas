@@ -121,7 +121,7 @@ public partial class SpaceMapView : UserControl
         bool show = SidePanelToggle.IsChecked == true;
         ApplySidePanelVisibility(show);
         if (IsLoaded)
-            _main.Services.Settings.Update(s => s with { ShowSpaceMapTopList = show });
+            _main.Services.Settings.UpdateBackground(s => s with { ShowSpaceMapTopList = show });
     }
 
     private void ApplySidePanelVisibility(bool show)

@@ -19,7 +19,7 @@ public partial class ConfirmDialog : Window
         SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(this).Handle;
-            Win32Interop.ApplyDarkTitleBar(hwnd, 0x00191717, 0x00342D2D, 0x00F0EBEB);
+            Win32Interop.ApplyAtlasDarkTitleBar(hwnd);
         };
     }
 

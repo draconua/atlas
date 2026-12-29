@@ -30,6 +30,17 @@ public static class Win32Interop
         catch { }
     }
 
+    public static void ApplyAtlasDarkTitleBar(IntPtr hwnd) =>
+        ApplyDarkTitleBar(hwnd, 0x00191717, 0x00342D2D, 0x00F0EBEB);
+
+    public static void ReleaseComObject(object? obj)
+    {
+        if (obj is not null && Marshal.IsComObject(obj))
+        {
+            try { Marshal.FinalReleaseComObject(obj); } catch { }
+        }
+    }
+
     // ---- Shell Icon Extraction ----
     private const uint SHGFI_ICON = 0x000000100;
     private const uint SHGFI_LARGEICON = 0x000000000;
@@ -180,10 +191,8 @@ public static class Win32Interop
         }
         finally
         {
-            if (shortcutObj is not null && Marshal.IsComObject(shortcutObj))
-                Marshal.FinalReleaseComObject(shortcutObj);
-            if (shellObj is not null && Marshal.IsComObject(shellObj))
-                Marshal.FinalReleaseComObject(shellObj);
+            ReleaseComObject(shortcutObj);
+            ReleaseComObject(shellObj);
         }
     }
 

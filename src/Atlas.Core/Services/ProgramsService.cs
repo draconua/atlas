@@ -43,8 +43,10 @@ public enum LeftoverConfidence
     Medium
 }
 
-public sealed class LeftoverItem
+public sealed class LeftoverItem : ObservableObject
 {
+    private bool _isSelected;
+
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..10];
     public string Path { get; init; } = "";
     public string DisplayName { get; init; } = "";
@@ -56,7 +58,11 @@ public sealed class LeftoverItem
     public RegistryView RegistryViewKind { get; init; } = RegistryView.Default;
     public bool IsDirectory { get; init; }
     public LeftoverConfidence Confidence { get; init; }
-    public bool IsSelected { get; set; }
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
     public string ConfidenceLabel => Confidence == LeftoverConfidence.High ? "Точно связано" : "Вероятно связано";
     public string SizeFormatted => IsRegistryKey ? "Реестр" : PortablePaths.FormatBytes(SizeBytes);
 }
@@ -967,6 +973,10 @@ public sealed class ProgramsService
         }, ct);
     }
 
+    private static readonly Regex WordSplitRegex = new(@"[^a-zA-Zа-яА-Я0-9]+", RegexOptions.Compiled);
+    private static readonly Regex DigitsOnlyRegex = new(@"^\d+$", RegexOptions.Compiled);
+    private static readonly Regex CamelSplitRegex = new(@"(?<=[a-zа-я])(?=[A-ZА-Я])", RegexOptions.Compiled);
+
     internal static List<string> BuildMatchTokens(string name, string publisher)
     {
         var tokens = new List<string>();
@@ -974,13 +984,13 @@ public sealed class ProgramsService
         if (normName.Length >= 4 && !StopWords.Contains(normName))
             tokens.Add(normName);
 
-        foreach (var word in Regex.Split(name ?? "", @"[^a-zA-Zа-яА-Я0-9]+"))
+        foreach (var word in WordSplitRegex.Split(name ?? ""))
         {
-            if (word.Length >= 4 && !StopWords.Contains(word) && !Regex.IsMatch(word, @"^\d+$"))
+            if (word.Length >= 4 && !StopWords.Contains(word) && !DigitsOnlyRegex.IsMatch(word))
                 tokens.Add(word.ToLowerInvariant());
 
             // Also split CamelCase brand tokens generically (e.g. "MyAppName" -> "myapp", "name")
-            var camelParts = Regex.Split(word, @"(?<=[a-zа-я])(?=[A-ZА-Я])");
+            var camelParts = CamelSplitRegex.Split(word);
             if (camelParts.Length >= 2)
             {
                 foreach (var cp in camelParts)
@@ -994,9 +1004,9 @@ public sealed class ProgramsService
         // Include distinct publisher brand token if available (non-generic)
         if (!string.IsNullOrWhiteSpace(publisher))
         {
-            foreach (var pw in Regex.Split(publisher, @"[^a-zA-Zа-яА-Я0-9]+"))
+            foreach (var pw in WordSplitRegex.Split(publisher))
             {
-                if (pw.Length >= 5 && !StopWords.Contains(pw) && !Regex.IsMatch(pw, @"^\d+$"))
+                if (pw.Length >= 5 && !StopWords.Contains(pw) && !DigitsOnlyRegex.IsMatch(pw))
                     tokens.Add(pw.ToLowerInvariant());
             }
         }
@@ -1035,7 +1045,7 @@ public sealed class ProgramsService
 
     private static string NormalizeForMatch(string s)
     {
-        return Regex.Replace(s ?? "", @"[^a-zA-Zа-яА-Я0-9]+", "").ToLowerInvariant();
+        return WordSplitRegex.Replace(s ?? "", "").ToLowerInvariant();
     }
 
     private static string ExpandSafe(string value)

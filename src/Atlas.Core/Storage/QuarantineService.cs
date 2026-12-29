@@ -1,3 +1,4 @@
+using Atlas.Core.Native;
 using Atlas.Core.Safety;
 using System.IO;
 using System.Security.Cryptography;
@@ -144,7 +145,7 @@ public sealed class QuarantineService
                 sizeBytes,
                 DateTimeOffset.Now
             );
-            PortablePaths.AtomicWriteAllText(metaPath, JsonSerializer.Serialize(meta, JsonOpts));
+            PortablePaths.AtomicWriteAllText(metaPath, JsonSerializer.Serialize(meta, JsonOpts), flushToDisk: true);
 
             var destination = isDir ? payloadPath : Path.Combine(payloadPath, Path.GetFileName(fullSource));
             if (!isDir) Directory.CreateDirectory(payloadPath);
@@ -350,36 +351,8 @@ public sealed class QuarantineService
             : new OperationResult(false, $"Очищено частично. Освобождено {PortablePaths.FormatBytes(total)}, ошибок: {errors}.", total);
     }
 
-    public static long CalculateDirectorySizeSafe(string dirPath, CancellationToken ct)
-    {
-        long total = 0;
-        var stack = new Stack<string>();
-        stack.Push(dirPath);
-
-        while (stack.Count > 0)
-        {
-            ct.ThrowIfCancellationRequested();
-            var current = stack.Pop();
-            if (SafetyGuard.IsReparsePoint(current)) continue;
-
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(current))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (SafetyGuard.IsReparsePoint(file)) continue;
-                    try { total += new FileInfo(file).Length; } catch { }
-                }
-                foreach (var sub in Directory.EnumerateDirectories(current))
-                {
-                    if (!SafetyGuard.IsReparsePoint(sub))
-                        stack.Push(sub);
-                }
-            }
-            catch { }
-        }
-        return total;
-    }
+    public static long CalculateDirectorySizeSafe(string dirPath, CancellationToken ct) =>
+        FastDirectoryScanner.CalculateDirectorySize(dirPath, ct);
 
     private static bool ContainsReparsePoint(string dirPath, CancellationToken ct)
     {

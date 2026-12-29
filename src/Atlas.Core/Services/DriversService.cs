@@ -30,8 +30,10 @@ public sealed record DeviceDriverInfo(
     public string ActionLabel => ErrorCode == 22 ? "Включить" : "Установить драйвер";
 }
 
-public sealed class DriverUpdateItem
+public sealed class DriverUpdateItem : ObservableObject
 {
+    private bool _isSelected;
+
     public string UpdateId { get; init; } = "";
     public string Title { get; init; } = "";
     public string Description { get; init; } = "";
@@ -40,12 +42,18 @@ public sealed class DriverUpdateItem
     public string DriverVersion { get; init; } = "";
     public string DriverDate { get; init; } = "";
     public long SizeBytes { get; init; }
-    public bool IsSelected { get; set; }
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
     public string SizeFormatted => SizeBytes > 0 ? PortablePaths.FormatBytes(SizeBytes) : "Не указан";
 }
 
-public sealed class DriverStorePackage
+public sealed class DriverStorePackage : ObservableObject
 {
+    private bool _isSelected;
+
     public string PublishedName { get; init; } = "";
     public string OriginalName { get; init; } = "";
     public string Provider { get; init; } = "";
@@ -59,7 +67,11 @@ public sealed class DriverStorePackage
     public bool InUse { get; set; }
     public string InUseDevices { get; init; } = "";
     public bool IsSuperseded { get; set; }
-    public bool IsSelected { get; set; }
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
 
     public bool CanDelete => !InUse;
     public string SizeFormatted => SizeBytes > 0 ? PortablePaths.FormatBytes(SizeBytes) : "—";
@@ -113,10 +125,10 @@ public sealed class DriversService
                 return (new List<DriverStorePackage>(), "Не удалось проверить активные драйверы устройств (WMI) — удаление временно недоступно.");
 
             var pnpPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "pnputil.exe");
-            var (exitCode, stdout, stderr) = await RunHiddenProcessAsync(
+            var (exitCode, stdout, stderr) = await ProcessRunner.RunHiddenAsync(
                 pnpPath,
                 ["/enum-drivers", "/devices", "/format", "xml"],
-                ct);
+                ct: ct);
 
             List<DriverStorePackage> packages;
             if (!string.IsNullOrWhiteSpace(stdout) && stdout.Contains("<PnpUtil", StringComparison.OrdinalIgnoreCase))
@@ -125,10 +137,10 @@ public sealed class DriversService
             }
             else
             {
-                var (txtCode, txtOut, txtErr) = await RunHiddenProcessAsync(
+                var (txtCode, txtOut, txtErr) = await ProcessRunner.RunHiddenAsync(
                     pnpPath,
                     ["/enum-drivers", "/devices"],
-                    ct);
+                    ct: ct);
                 if (string.IsNullOrWhiteSpace(txtOut) && txtCode != 0 && exitCode != 0)
                     return (new List<DriverStorePackage>(), $"Не удалось прочитать хранилище драйверов: {(string.IsNullOrWhiteSpace(txtErr) ? stderr : txtErr).Trim()}");
                 packages = ParseDriverStoreText(txtOut, activeInfs);
@@ -154,7 +166,7 @@ public sealed class DriversService
                         if (Directory.Exists(fullRepoPath))
                         {
                             pkg.RepositoryFolder = fullRepoPath;
-                            pkg.SizeBytes = ComputeDirectorySizeNoFollow(fullRepoPath, ct);
+                            pkg.SizeBytes = FastDirectoryScanner.CalculateDirectorySize(fullRepoPath, ct);
                         }
                     }
                 }
@@ -358,24 +370,6 @@ public sealed class DriversService
         return (date, verText, parsed);
     }
 
-    private static long ComputeDirectorySizeNoFollow(string rootDir, CancellationToken ct)
-    {
-        long total = 0;
-        var stack = new Stack<string>();
-        stack.Push(rootDir);
-        while (stack.Count > 0)
-        {
-            ct.ThrowIfCancellationRequested();
-            var dir = stack.Pop();
-            foreach (var entry in FastDirectoryScanner.EnumerateChildren(dir))
-            {
-                if (entry.IsDirectory) stack.Push(entry.FullPath);
-                else total += entry.SizeBytes;
-            }
-        }
-        return total;
-    }
-
     public async Task<OperationResult> DeleteDriverPackagesAsync(
         IReadOnlyList<DriverStorePackage> packages,
         IProgress<string>? progress = null,
@@ -421,7 +415,7 @@ public sealed class DriversService
 
             progress?.Report($"Удаление ({i + 1}/{targets.Count}): {pkg.OriginalName} ({pkg.PublishedName})...");
             // Never pass /force so Windows itself continues protecting active drivers
-            var (exitCode, _, stderr) = await RunHiddenProcessAsync(pnpPath, ["/delete-driver", pkg.PublishedName], ct);
+            var (exitCode, _, stderr) = await ProcessRunner.RunHiddenAsync(pnpPath, ["/delete-driver", pkg.PublishedName], ct: ct);
             if (exitCode == 0 || exitCode == 3010)
             {
                 deleted++;
@@ -439,42 +433,6 @@ public sealed class DriversService
                   (skipped > 0 ? $", пропущено активных: {skipped}" : "") +
                   (failed > 0 ? $", ошибок: {failed}" : "") + ".";
         return new OperationResult(deleted > 0 || (failed == 0 && skipped == 0), msg);
-    }
-
-    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunHiddenProcessAsync(
-        string fileName,
-        string[] arguments,
-        CancellationToken ct)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = fileName,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
-
-        using var proc = Process.Start(psi);
-        if (proc is null)
-            return (-1, "", "Не удалось запустить системную утилиту.");
-
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-        try
-        {
-            await Task.WhenAll(stdoutTask, stderrTask);
-            await proc.WaitForExitAsync(ct);
-            return (proc.ExitCode, stdoutTask.Result, stderrTask.Result);
-        }
-        catch (OperationCanceledException)
-        {
-            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
-            throw;
-        }
     }
 
     public Task<List<DeviceDriverInfo>> ScanDevicesAsync(bool onlyProblems, CancellationToken ct = default)
@@ -599,13 +557,14 @@ public sealed class DriversService
                         string desc = u.Description ?? "";
                         string drvClass = "";
                         string drvManuf = "";
-                        string drvVer = "";
+                        string drvModel = "";
                         string drvDate = "";
                         long size = 0;
 
                         try { drvClass = u.DriverClass ?? ""; } catch { }
                         try { drvManuf = u.DriverManufacturer ?? ""; } catch { }
-                        try { drvVer = u.DriverVerDate != null ? ((DateTime)u.DriverVerDate).ToString("dd.MM.yyyy") : ""; } catch { }
+                        try { drvModel = u.DriverModel ?? ""; } catch { }
+                        try { drvDate = u.DriverVerDate != null ? ((DateTime)u.DriverVerDate).ToString("dd.MM.yyyy") : ""; } catch { }
                         try { size = (long)u.MaxDownloadSize; } catch { }
 
                         items.Add(new DriverUpdateItem
@@ -615,14 +574,14 @@ public sealed class DriversService
                             Description = desc,
                             DriverClass = drvClass,
                             DriverManufacturer = drvManuf,
-                            DriverVersion = drvDate,
-                            DriverDate = drvVer,
+                            DriverVersion = drvModel,
+                            DriverDate = drvDate,
                             SizeBytes = size
                         });
                     }
                     finally
                     {
-                        ReleaseCom(u);
+                        Win32Interop.ReleaseComObject(u);
                     }
                 }
                 return (items, (string?)null);
@@ -641,9 +600,9 @@ public sealed class DriversService
             }
             finally
             {
-                ReleaseCom(result);
-                ReleaseCom(searcher);
-                ReleaseCom(session);
+                Win32Interop.ReleaseComObject(result);
+                Win32Interop.ReleaseComObject(searcher);
+                Win32Interop.ReleaseComObject(session);
             }
         }, ct);
     }
@@ -692,7 +651,7 @@ public sealed class DriversService
                         if (!u.EulaAccepted) u.AcceptEula();
                         toInstall.Add(u);
                     }
-                    ReleaseCom(u);
+                    Win32Interop.ReleaseComObject(u);
                 }
 
                 if (toInstall.Count == 0)
@@ -734,12 +693,12 @@ public sealed class DriversService
             }
             finally
             {
-                ReleaseCom(installer);
-                ReleaseCom(downloader);
-                ReleaseCom(toInstall);
-                ReleaseCom(searchResult);
-                ReleaseCom(searcher);
-                ReleaseCom(session);
+                Win32Interop.ReleaseComObject(installer);
+                Win32Interop.ReleaseComObject(downloader);
+                Win32Interop.ReleaseComObject(toInstall);
+                Win32Interop.ReleaseComObject(searchResult);
+                Win32Interop.ReleaseComObject(searcher);
+                Win32Interop.ReleaseComObject(session);
             }
         }, ct);
     }
@@ -889,8 +848,8 @@ public sealed class DriversService
                     }
                     finally
                     {
-                        ReleaseCom(identity);
-                        ReleaseCom(u);
+                        Win32Interop.ReleaseComObject(identity);
+                        Win32Interop.ReleaseComObject(u);
                     }
                 }
                 return (matched, (string?)null);
@@ -909,10 +868,10 @@ public sealed class DriversService
             }
             finally
             {
-                ReleaseCom(updates);
-                ReleaseCom(result);
-                ReleaseCom(searcher);
-                ReleaseCom(session);
+                Win32Interop.ReleaseComObject(updates);
+                Win32Interop.ReleaseComObject(result);
+                Win32Interop.ReleaseComObject(searcher);
+                Win32Interop.ReleaseComObject(session);
             }
         }, ct);
     }
@@ -952,34 +911,20 @@ public sealed class DriversService
     {
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "pnputil.exe"),
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+            var pnpPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "pnputil.exe");
+            var (exitCode, stdout, stderr) = await ProcessRunner.RunHiddenAsync(pnpPath, arguments, ct: ct);
 
-            using var proc = Process.Start(psi);
-            if (proc is null)
-                return new OperationResult(false, "Не удалось запустить системную утилиту pnputil.");
-
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-            var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-            await Task.WhenAll(stdoutTask, stderrTask);
-            var stdout = stdoutTask.Result;
-            var stderr = stderrTask.Result;
-            await proc.WaitForExitAsync(ct);
-
-            bool ok = proc.ExitCode == 0 || proc.ExitCode == 3010;
+            bool ok = exitCode == 0 || exitCode == 3010;
             var msg = ok
-                ? (proc.ExitCode == 3010 ? $"{actionLabel}: выполнено (может потребоваться перезагрузка)." : $"{actionLabel}: успешно выполнено.")
-                : $"{actionLabel}: ошибка (код {proc.ExitCode}). {(!string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : "")}";
+                ? (exitCode == 3010 ? $"{actionLabel}: выполнено (может потребоваться перезагрузка)." : $"{actionLabel}: успешно выполнено.")
+                : $"{actionLabel}: ошибка (код {exitCode}). {(!string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : "")}";
 
             _journal.Append("Драйверы", actionLabel, summary, 0, ok, string.IsNullOrWhiteSpace(stdout) ? null : stdout[..Math.Min(400, stdout.Length)]);
             return new OperationResult(ok, msg);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -1016,13 +961,5 @@ public sealed class DriversService
         if (DateTime.TryParseExact(dmtf[..8], "yyyyMMdd", null, System.Globalization.DateTimeStyles.None, out var dt))
             return dt.ToString("dd.MM.yyyy");
         return "";
-    }
-
-    private static void ReleaseCom(object? obj)
-    {
-        if (obj is not null && Marshal.IsComObject(obj))
-        {
-            try { Marshal.FinalReleaseComObject(obj); } catch { }
-        }
     }
 }

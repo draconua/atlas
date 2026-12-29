@@ -4,6 +4,9 @@ using Atlas.Core.Storage;
 using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 
 namespace Atlas.App.Views;
 
@@ -62,7 +65,7 @@ public partial class DriversView : UserControl
         DevicesList.Visibility = Visibility.Collapsed;
         UpdatesList.Visibility = Visibility.Collapsed;
         DriverStoreList.Visibility = Visibility.Collapsed;
-        EmptyText.Visibility = Visibility.Collapsed;
+        EmptyPanel.Visibility = Visibility.Collapsed;
         FixAllBtn.Visibility = _activeTab == "Problems" && _problemDevices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         if (_activeTab == "Store")
@@ -78,12 +81,11 @@ public partial class DriversView : UserControl
 
             if (_storePackages.Count == 0)
             {
-                EmptyText.Visibility = Visibility.Visible;
+                EmptyPanel.Visibility = Visibility.Visible;
                 EmptyText.Text = _storeLoaded ? "Сторонних пакетов драйверов не найдено." : "Загрузка...";
             }
             else
             {
-                DriverStoreList.ItemsSource = null;
                 DriverStoreList.ItemsSource = _storePackages;
                 DriverStoreList.Visibility = Visibility.Visible;
             }
@@ -100,12 +102,11 @@ public partial class DriversView : UserControl
 
             if (_updates.Count == 0)
             {
-                EmptyText.Visibility = Visibility.Visible;
+                EmptyPanel.Visibility = Visibility.Visible;
                 EmptyText.Text = _updatesLoaded ? "Обновлений не найдено." : "Загрузка...";
             }
             else
             {
-                UpdatesList.ItemsSource = null;
                 UpdatesList.ItemsSource = _updates;
                 UpdatesList.Visibility = Visibility.Visible;
             }
@@ -123,10 +124,10 @@ public partial class DriversView : UserControl
 
         if (list.Count == 0)
         {
-            EmptyText.Visibility = Visibility.Visible;
+            EmptyPanel.Visibility = Visibility.Visible;
             EmptyText.Text = !loaded
                 ? "Загрузка..."
-                : (_activeTab == "Problems" ? "Проблемных устройств нет." : "Устройства не найдены.");
+                : (_activeTab == "Problems" ? "Проблемных устройств нет — все драйверы в порядке." : "Устройства не найдены.");
         }
         else
         {
@@ -179,7 +180,6 @@ public partial class DriversView : UserControl
             p.IsSelected = pick;
             if (pick) count++;
         }
-        DriverStoreList.Items.Refresh();
         UpdateDeleteDriversButton();
         if (count == 0)
             _main.ShowToast("Устаревших копий драйверов не найдено.");
@@ -188,11 +188,38 @@ public partial class DriversView : UserControl
     private void ClearOldDrivers_Click(object sender, RoutedEventArgs e)
     {
         foreach (var p in _storePackages) p.IsSelected = false;
-        DriverStoreList.Items.Refresh();
         UpdateDeleteDriversButton();
     }
 
     private void StoreCheck_Click(object sender, RoutedEventArgs e) => UpdateDeleteDriversButton();
+
+    private void StoreRow_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not DriverStorePackage pkg || !pkg.CanDelete) return;
+        if (IsClickInsideButtonBase(e.OriginalSource as DependencyObject, fe)) return;
+        pkg.IsSelected = !pkg.IsSelected;
+        UpdateDeleteDriversButton();
+        e.Handled = true;
+    }
+
+    private void UpdateRow_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not DriverUpdateItem item) return;
+        if (IsClickInsideButtonBase(e.OriginalSource as DependencyObject, fe)) return;
+        item.IsSelected = !item.IsSelected;
+        UpdateInstallButton();
+        e.Handled = true;
+    }
+
+    private static bool IsClickInsideButtonBase(DependencyObject? src, DependencyObject stopAt)
+    {
+        while (src is not null && !ReferenceEquals(src, stopAt))
+        {
+            if (src is ButtonBase) return true;
+            src = src is Visual ? VisualTreeHelper.GetParent(src) : LogicalTreeHelper.GetParent(src);
+        }
+        return false;
+    }
 
     private void UpdateDeleteDriversButton()
     {

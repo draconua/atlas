@@ -156,6 +156,50 @@ public static class FastDirectoryScanner
         return results;
     }
 
+    /// <summary>
+    /// Computes total logical byte size of a directory tree without following NTFS reparse points
+    /// and without allocating per-file FileInfo objects.
+    /// </summary>
+    public static long CalculateDirectorySize(string rootDir, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(rootDir))
+            return 0;
+
+        long total = 0;
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+
+        while (stack.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var dir = stack.Pop();
+            try
+            {
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+            }
+            catch
+            {
+                continue;
+            }
+
+            var children = EnumerateChildren(dir);
+            for (int i = 0; i < children.Count; i++)
+            {
+                if ((i & 255) == 0)
+                    ct.ThrowIfCancellationRequested();
+
+                var entry = children[i];
+                if (entry.IsDirectory)
+                    stack.Push(entry.FullPath);
+                else
+                    total += entry.SizeBytes;
+            }
+        }
+
+        return total;
+    }
+
     private static string BuildExtendedSearchPattern(string normalizedPath)
     {
         var withStar = normalizedPath.EndsWith('\\')

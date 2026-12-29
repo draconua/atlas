@@ -1,51 +1,87 @@
 using Atlas.App.Helpers;
 using Atlas.Core.Native;
 using Atlas.Core.Services;
+using Atlas.Core.Storage;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Atlas.App.Views;
 
-public sealed class StartupRowVm
+public sealed class StartupRowVm : ObservableObject
 {
+    private ImageSource? _icon;
+
     public StartupItem Item { get; }
-    public ImageSource? Icon { get; set; }
     public string Name => Item.Name;
+    public string Initial { get; }
     public string Command => Item.Command;
     public string ExecutablePath => Item.ExecutablePath;
     public string SourceLabel => Item.SourceLabel;
-    public bool IsEnabled
+
+    public ImageSource? Icon
     {
-        get => Item.IsEnabled;
-        set => Item.IsEnabled = value;
+        get => _icon;
+        set
+        {
+            if (SetProperty(ref _icon, value))
+                OnPropertyChanged(nameof(FallbackIconVisibility));
+        }
     }
 
-    public StartupRowVm(StartupItem item) => Item = item;
+    public Visibility FallbackIconVisibility => _icon is null ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsEnabled => Item.IsEnabled;
+
+    public StartupRowVm(StartupItem item)
+    {
+        Item = item;
+        Initial = ProgramRowVm.ExtractMonogram(item.Name, 1);
+    }
+
+    public void NotifyStateChanged() => OnPropertyChanged(nameof(IsEnabled));
 }
 
-public sealed class ScheduledTaskRowVm
+public sealed class ScheduledTaskRowVm : ObservableObject
 {
+    private ImageSource? _icon;
+
     public ScheduledTaskItem Task { get; }
-    public ImageSource? Icon { get; set; }
     public string Name => Task.Name;
+    public string Initial { get; }
     public string Command => Task.Command;
     public string ExecutablePath => Task.ExecutablePath;
     public string TriggerLabel => Task.TriggerLabel;
-    public bool IsEnabled
+
+    public ImageSource? Icon
     {
-        get => Task.IsEnabled;
-        set => Task.IsEnabled = value;
+        get => _icon;
+        set
+        {
+            if (SetProperty(ref _icon, value))
+                OnPropertyChanged(nameof(FallbackIconVisibility));
+        }
     }
 
-    public ScheduledTaskRowVm(ScheduledTaskItem task) => Task = task;
+    public Visibility FallbackIconVisibility => _icon is null ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsEnabled => Task.IsEnabled;
+
+    public ScheduledTaskRowVm(ScheduledTaskItem task)
+    {
+        Task = task;
+        Initial = ProgramRowVm.ExtractMonogram(task.Name, 1);
+    }
+
+    public void NotifyStateChanged() => OnPropertyChanged(nameof(IsEnabled));
 }
 
-public sealed class ServiceRowVm
+public sealed class ServiceRowVm : ObservableObject
 {
+    private ImageSource? _icon;
+
     public ServiceEntryItem Service { get; }
-    public ImageSource? Icon { get; set; }
     public string DisplayName => Service.DisplayName;
+    public string Initial { get; }
     public string StartModeLabel => Service.StartModeLabel;
     public string SummaryLine => Service.SummaryLine;
     public string ExecutablePath => Service.ExecutablePath;
@@ -53,14 +89,39 @@ public sealed class ServiceRowVm
     public bool CanToggle => Service.CanToggle;
     public Visibility RunningBadgeVisibility => Service.IsRunning ? Visibility.Visible : Visibility.Collapsed;
 
-    public ServiceRowVm(ServiceEntryItem service) => Service = service;
+    public ImageSource? Icon
+    {
+        get => _icon;
+        set
+        {
+            if (SetProperty(ref _icon, value))
+                OnPropertyChanged(nameof(FallbackIconVisibility));
+        }
+    }
+
+    public Visibility FallbackIconVisibility => _icon is null ? Visibility.Visible : Visibility.Collapsed;
+
+    public ServiceRowVm(ServiceEntryItem service)
+    {
+        Service = service;
+        Initial = ProgramRowVm.ExtractMonogram(service.DisplayName, 1);
+    }
+
+    public void NotifyStateChanged()
+    {
+        OnPropertyChanged(nameof(IsAutoStart));
+        OnPropertyChanged(nameof(StartModeLabel));
+        OnPropertyChanged(nameof(RunningBadgeVisibility));
+    }
 }
 
-public sealed class ContextMenuRowVm
+public sealed class ContextMenuRowVm : ObservableObject
 {
+    private ImageSource? _icon;
+
     public ContextMenuItem Item { get; }
-    public ImageSource? Icon { get; set; }
     public string Name => Item.Name;
+    public string Initial { get; }
     public string ScopeLabel => Item.ScopeLabel;
     public string KindLabel => Item.KindLabel;
     public string TargetPath => Item.TargetPath;
@@ -70,7 +131,25 @@ public sealed class ContextMenuRowVm
     public Visibility MissingBadgeVisibility => Item.IsMissingTarget ? Visibility.Visible : Visibility.Collapsed;
     public Visibility RemoveBrokenVisibility => Item.CanRemoveBroken ? Visibility.Visible : Visibility.Collapsed;
 
-    public ContextMenuRowVm(ContextMenuItem item) => Item = item;
+    public ImageSource? Icon
+    {
+        get => _icon;
+        set
+        {
+            if (SetProperty(ref _icon, value))
+                OnPropertyChanged(nameof(FallbackIconVisibility));
+        }
+    }
+
+    public Visibility FallbackIconVisibility => _icon is null ? Visibility.Visible : Visibility.Collapsed;
+
+    public ContextMenuRowVm(ContextMenuItem item)
+    {
+        Item = item;
+        Initial = ProgramRowVm.ExtractMonogram(item.Name, 1);
+    }
+
+    public void NotifyStateChanged() => OnPropertyChanged(nameof(IsEnabled));
 }
 
 public partial class StartupView : UserControl
@@ -85,6 +164,7 @@ public partial class StartupView : UserControl
     private bool _tasksLoaded;
     private bool _servicesLoaded;
     private bool _contextMenusLoaded;
+    private bool _isToggling;
 
     public StartupView(MainWindow main)
     {
@@ -120,43 +200,61 @@ public partial class StartupView : UserControl
             ApplyFilter();
     }
 
+    private Task PopulateIconsAsync<TRow>(List<TRow> rows, Func<TRow, string> getPath, Action<TRow, ImageSource> setIcon)
+    {
+        return Task.Run(async () =>
+        {
+            var batch = new List<(TRow Row, ImageSource Icon)>(16);
+            foreach (var r in rows)
+            {
+                var icon = IconLoader.GetIcon(getPath(r), 0, false);
+                if (icon is not null) batch.Add((r, icon));
+                if (batch.Count >= 16)
+                {
+                    var chunk = batch.ToArray();
+                    batch.Clear();
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        for (int i = 0; i < chunk.Length; i++)
+                            setIcon(chunk[i].Row, chunk[i].Icon);
+                    }, DispatcherPriority.Background);
+                }
+            }
+            if (batch.Count > 0)
+            {
+                var chunk = batch.ToArray();
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    for (int i = 0; i < chunk.Length; i++)
+                        setIcon(chunk[i].Row, chunk[i].Icon);
+                }, DispatcherPriority.Background);
+            }
+        });
+    }
+
     private async Task LoadClassicAsync()
     {
         var items = await _main.Services.Startup.LoadItemsAsync();
         var rows = items.Select(i => new StartupRowVm(i)).ToList();
-
-        _ = Task.Run(() =>
-        {
-            foreach (var r in rows)
-                r.Icon = IconLoader.GetIcon(r.ExecutablePath, 0, false);
-            Dispatcher.BeginInvoke(() => StartupList.Items.Refresh());
-        });
-
         _allClassic = rows;
         _classicLoaded = true;
         if (_activeTab == "Classic") ApplyFilter();
+        _ = PopulateIconsAsync(rows, r => r.ExecutablePath, (r, ic) => r.Icon = ic);
     }
 
     private async Task LoadTasksAsync()
     {
         LoadingText.Text = "Загрузка задач планировщика...";
         LoadingOverlay.Visibility = Visibility.Visible;
-        EmptyText.Visibility = Visibility.Collapsed;
+        EmptyPanel.Visibility = Visibility.Collapsed;
         try
         {
             var items = await _main.Services.Startup.LoadScheduledStartupTasksAsync();
             var rows = items.Select(i => new ScheduledTaskRowVm(i)).ToList();
-
-            _ = Task.Run(() =>
-            {
-                foreach (var r in rows)
-                    r.Icon = IconLoader.GetIcon(r.ExecutablePath, 0, false);
-                Dispatcher.BeginInvoke(() => TasksList.Items.Refresh());
-            });
-
             _allTasks = rows;
             _tasksLoaded = true;
             TabTasks.Content = rows.Count > 0 ? $"Планировщик задач ({rows.Count})" : "Планировщик задач";
+            _ = PopulateIconsAsync(rows, r => r.ExecutablePath, (r, ic) => r.Icon = ic);
         }
         finally
         {
@@ -169,23 +267,16 @@ public partial class StartupView : UserControl
     {
         LoadingText.Text = "Загрузка служб Windows...";
         LoadingOverlay.Visibility = Visibility.Visible;
-        EmptyText.Visibility = Visibility.Collapsed;
+        EmptyPanel.Visibility = Visibility.Collapsed;
         try
         {
             var items = await _main.Services.Startup.LoadServicesAsync();
             var rows = items.Select(i => new ServiceRowVm(i)).ToList();
-
-            _ = Task.Run(() =>
-            {
-                foreach (var r in rows)
-                    r.Icon = IconLoader.GetIcon(r.ExecutablePath, 0, false);
-                Dispatcher.BeginInvoke(() => ServicesList.Items.Refresh());
-            });
-
             _allServices = rows;
             _servicesLoaded = true;
             int thirdParty = rows.Count(r => !r.Service.IsMicrosoft);
             TabServices.Content = thirdParty > 0 ? $"Службы программ ({thirdParty})" : "Службы программ";
+            _ = PopulateIconsAsync(rows, r => r.ExecutablePath, (r, ic) => r.Icon = ic);
         }
         finally
         {
@@ -198,23 +289,16 @@ public partial class StartupView : UserControl
     {
         LoadingText.Text = "Чтение пунктов меню правой кнопки...";
         LoadingOverlay.Visibility = Visibility.Visible;
-        EmptyText.Visibility = Visibility.Collapsed;
+        EmptyPanel.Visibility = Visibility.Collapsed;
         try
         {
             var items = await _main.Services.ContextMenus.LoadItemsAsync();
             var rows = items.Select(i => new ContextMenuRowVm(i)).ToList();
-
-            _ = Task.Run(() =>
-            {
-                foreach (var r in rows)
-                    r.Icon = IconLoader.GetIcon(r.TargetPath, 0, false);
-                Dispatcher.BeginInvoke(() => ContextMenuList.Items.Refresh());
-            });
-
             _allContextMenus = rows;
             _contextMenusLoaded = true;
             int thirdParty = rows.Count(r => !r.Item.IsMicrosoft);
             TabContextMenu.Content = thirdParty > 0 ? $"Меню ПКМ ({thirdParty})" : "Меню ПКМ";
+            _ = PopulateIconsAsync(rows, r => r.TargetPath, (r, ic) => r.Icon = ic);
         }
         finally
         {
@@ -239,7 +323,7 @@ public partial class StartupView : UserControl
                         r.Command.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
                 TasksList.ItemsSource = filtered;
                 EmptyText.Text = _tasksLoaded ? "Сторонних задач автозапуска не найдено." : "Загрузка...";
-                EmptyText.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                EmptyPanel.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 SubtitleText.Text = $"Скрытый автозапуск (Планировщик задач): {_allTasks.Count}";
                 break;
             }
@@ -257,7 +341,7 @@ public partial class StartupView : UserControl
                 var filtered = src.ToList();
                 ServicesList.ItemsSource = filtered;
                 EmptyText.Text = _servicesLoaded ? "Подходящих служб не найдено." : "Загрузка...";
-                EmptyText.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                EmptyPanel.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 int autoCount = filtered.Count(f => f.IsAutoStart);
                 SubtitleText.Text = $"Показано служб: {filtered.Count} · в автозапуске: {autoCount}";
                 break;
@@ -276,7 +360,7 @@ public partial class StartupView : UserControl
                 var filtered = src.ToList();
                 ContextMenuList.ItemsSource = filtered;
                 EmptyText.Text = _contextMenusLoaded ? "Пунктов меню не найдено." : "Загрузка...";
-                EmptyText.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                EmptyPanel.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 int broken = filtered.Count(f => f.Item.IsMissingTarget);
                 SubtitleText.Text = broken > 0
                     ? $"Пунктов меню ПКМ: {filtered.Count} · с битым путём: {broken}"
@@ -292,7 +376,7 @@ public partial class StartupView : UserControl
                         r.Command.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
                 StartupList.ItemsSource = filtered;
                 EmptyText.Text = _classicLoaded ? "Записей автозагрузки не найдено." : "Загрузка...";
-                EmptyText.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                EmptyPanel.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 SubtitleText.Text = $"Обычная автозагрузка: {_allClassic.Count}";
                 break;
             }
@@ -314,16 +398,16 @@ public partial class StartupView : UserControl
         };
     }
 
-    private void Toggle_Click(object sender, RoutedEventArgs e)
+    private async void Toggle_Click(object sender, RoutedEventArgs e)
     {
         if (sender is CheckBox cb && cb.Tag is StartupRowVm vm)
-            ToggleClassicItem(vm);
+            await ToggleClassicItemAsync(vm);
     }
 
-    private void ToggleTask_Click(object sender, RoutedEventArgs e)
+    private async void ToggleTask_Click(object sender, RoutedEventArgs e)
     {
         if (sender is CheckBox cb && cb.Tag is ScheduledTaskRowVm vm)
-            ToggleTaskItem(vm);
+            await ToggleTaskItemAsync(vm);
     }
 
     private async void ToggleService_Click(object sender, RoutedEventArgs e)
@@ -332,55 +416,84 @@ public partial class StartupView : UserControl
             await ToggleServiceModeAsync(vm);
     }
 
-    private void ToggleCtx_Click(object sender, RoutedEventArgs e)
+    private async void ToggleCtx_Click(object sender, RoutedEventArgs e)
     {
         if (sender is CheckBox cb && cb.Tag is ContextMenuRowVm vm)
-            ToggleContextMenuItem(vm);
+            await ToggleContextMenuItemAsync(vm);
     }
 
-    private void ToggleClassicItem(StartupRowVm vm)
+    private async Task ToggleClassicItemAsync(StartupRowVm vm)
     {
+        if (_isToggling) { vm.NotifyStateChanged(); return; }
         if (vm.Item.RequiresAdmin && !Win32Interop.IsElevated())
         {
+            vm.NotifyStateChanged();
             _main.PromptAndRelaunchAsAdmin($"Запись «{vm.Name}» относится к системной автозагрузке.");
-            StartupList.Items.Refresh();
             return;
         }
-        var res = _main.Services.Startup.SetEnabled(vm.Item, !vm.IsEnabled);
-        _main.ShowToast(res.Message);
-        StartupList.Items.Refresh();
+
+        _isToggling = true;
+        try
+        {
+            bool targetState = !vm.IsEnabled;
+            var res = await Task.Run(() => _main.Services.Startup.SetEnabled(vm.Item, targetState));
+            vm.NotifyStateChanged();
+            _main.ShowToast(res.Message);
+        }
+        finally
+        {
+            _isToggling = false;
+        }
     }
 
-    private void ToggleTaskItem(ScheduledTaskRowVm vm)
+    private async Task ToggleTaskItemAsync(ScheduledTaskRowVm vm)
     {
-        var res = _main.Services.Startup.SetScheduledTaskEnabled(vm.Task, !vm.IsEnabled);
-        if (!res.Success && res.Message.Contains("администратора", StringComparison.OrdinalIgnoreCase) && !Win32Interop.IsElevated())
-            _main.PromptAndRelaunchAsAdmin($"Задача «{vm.Name}» требует прав администратора.");
-        else
-            _main.ShowToast(res.Message);
-        TasksList.Items.Refresh();
+        if (_isToggling) { vm.NotifyStateChanged(); return; }
+        _isToggling = true;
+        try
+        {
+            bool targetState = !vm.IsEnabled;
+            var res = await Task.Run(() => _main.Services.Startup.SetScheduledTaskEnabled(vm.Task, targetState));
+            vm.NotifyStateChanged();
+            if (!res.Success && res.Message.Contains("администратора", StringComparison.OrdinalIgnoreCase) && !Win32Interop.IsElevated())
+                _main.PromptAndRelaunchAsAdmin($"Задача «{vm.Name}» требует прав администратора.");
+            else
+                _main.ShowToast(res.Message);
+        }
+        finally
+        {
+            _isToggling = false;
+        }
     }
 
     private async Task ToggleServiceModeAsync(ServiceRowVm vm)
     {
+        if (_isToggling) { vm.NotifyStateChanged(); return; }
         if (vm.Service.IsMicrosoft)
         {
+            vm.NotifyStateChanged();
             _main.ShowToast("Встроенные службы Windows защищены от изменения.");
-            ServicesList.Items.Refresh();
             return;
         }
         if (!Win32Interop.IsElevated())
         {
+            vm.NotifyStateChanged();
             _main.PromptAndRelaunchAsAdmin($"Для изменения режима запуска службы «{vm.DisplayName}» нужны права администратора.");
-            ServicesList.Items.Refresh();
             return;
         }
 
-        bool turnOnAuto = !vm.IsAutoStart;
-        var res = await _main.Services.Startup.SetServiceStartModeAsync(vm.Service, turnOnAuto);
-        _main.ShowToast(res.Message);
-        ServicesList.Items.Refresh();
-        ApplyFilter();
+        _isToggling = true;
+        try
+        {
+            bool turnOnAuto = !vm.IsAutoStart;
+            var res = await _main.Services.Startup.SetServiceStartModeAsync(vm.Service, turnOnAuto);
+            vm.NotifyStateChanged();
+            _main.ShowToast(res.Message);
+        }
+        finally
+        {
+            _isToggling = false;
+        }
     }
 
     private async Task StartOrStopServiceAsync(ServiceRowVm vm, bool start)
@@ -392,28 +505,38 @@ public partial class StartupView : UserControl
             return;
         }
         var res = await _main.Services.Startup.StopOrStartServiceAsync(vm.Service, start);
+        vm.NotifyStateChanged();
         _main.ShowToast(res.Message);
-        ServicesList.Items.Refresh();
     }
 
-    private void ToggleContextMenuItem(ContextMenuRowVm vm)
+    private async Task ToggleContextMenuItemAsync(ContextMenuRowVm vm)
     {
+        if (_isToggling) { vm.NotifyStateChanged(); return; }
         if (vm.Item.IsMicrosoft)
         {
+            vm.NotifyStateChanged();
             _main.ShowToast("Встроенный пункт Windows защищён от изменения.");
-            ContextMenuList.Items.Refresh();
             return;
         }
         if (vm.Item.RequiresAdmin && !Win32Interop.IsElevated())
         {
+            vm.NotifyStateChanged();
             _main.PromptAndRelaunchAsAdmin($"Пункт меню «{vm.Name}» требует прав администратора.");
-            ContextMenuList.Items.Refresh();
             return;
         }
 
-        var res = _main.Services.ContextMenus.SetEnabled(vm.Item, !vm.IsEnabled);
-        _main.ShowToast(res.Message);
-        ContextMenuList.Items.Refresh();
+        _isToggling = true;
+        try
+        {
+            bool targetState = !vm.IsEnabled;
+            var res = await Task.Run(() => _main.Services.ContextMenus.SetEnabled(vm.Item, targetState));
+            vm.NotifyStateChanged();
+            _main.ShowToast(res.Message);
+        }
+        finally
+        {
+            _isToggling = false;
+        }
     }
 
     private void RemoveBrokenCtx_Click(object sender, RoutedEventArgs e)
@@ -443,14 +566,14 @@ public partial class StartupView : UserControl
         }
     }
 
-    private void MenuToggleStartup_Click(object sender, RoutedEventArgs e)
+    private async void MenuToggleStartup_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem mi && mi.Tag is StartupRowVm vm) ToggleClassicItem(vm);
+        if (sender is MenuItem mi && mi.Tag is StartupRowVm vm) await ToggleClassicItemAsync(vm);
     }
 
-    private void MenuToggleTask_Click(object sender, RoutedEventArgs e)
+    private async void MenuToggleTask_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem mi && mi.Tag is ScheduledTaskRowVm vm) ToggleTaskItem(vm);
+        if (sender is MenuItem mi && mi.Tag is ScheduledTaskRowVm vm) await ToggleTaskItemAsync(vm);
     }
 
     private async void MenuToggleServiceMode_Click(object sender, RoutedEventArgs e)
@@ -468,9 +591,9 @@ public partial class StartupView : UserControl
         if (sender is MenuItem mi && mi.Tag is ServiceRowVm vm) await StartOrStopServiceAsync(vm, start: false);
     }
 
-    private void MenuToggleCtx_Click(object sender, RoutedEventArgs e)
+    private async void MenuToggleCtx_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem mi && mi.Tag is ContextMenuRowVm vm) ToggleContextMenuItem(vm);
+        if (sender is MenuItem mi && mi.Tag is ContextMenuRowVm vm) await ToggleContextMenuItemAsync(vm);
     }
 
     private void MenuOpenStartupFolder_Click(object sender, RoutedEventArgs e)

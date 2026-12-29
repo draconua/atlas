@@ -5,6 +5,9 @@ using Microsoft.Win32;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 
 namespace Atlas.App.Views;
 
@@ -58,7 +61,7 @@ public partial class CleanupView : UserControl
     {
         if (_suppressMinSizeSave || !IsLoaded) return;
         long bytes = GetMinLargeSizeBytes();
-        _main.Services.Settings.Update(s => s with { LargeFileMinBytes = bytes });
+        _main.Services.Settings.UpdateBackground(s => s with { LargeFileMinBytes = bytes });
     }
 
     private static bool IsAutoScanCategory(CleanupCategory cat) => cat is
@@ -115,16 +118,15 @@ public partial class CleanupView : UserControl
 
         if (_resultsByCategory.TryGetValue(_currentCategory, out var list) && list.Count > 0)
         {
-            EmptyText.Visibility = Visibility.Collapsed;
+            EmptyPanel.Visibility = Visibility.Collapsed;
             ResultsList.Visibility = Visibility.Visible;
-            ResultsList.ItemsSource = null;
             ResultsList.ItemsSource = list;
             SubtitleText.Text = $"Найдено: {list.Count} ({PortablePaths.FormatBytes(list.Sum(i => i.SizeBytes))})";
         }
         else
         {
             ResultsList.Visibility = Visibility.Collapsed;
-            EmptyText.Visibility = Visibility.Visible;
+            EmptyPanel.Visibility = Visibility.Visible;
             bool scanned = _resultsByCategory.ContainsKey(_currentCategory);
             SubtitleText.Text = _currentCategory == CleanupCategory.WindowsLeftovers
                 ? "Кэш обновлений, дампы сбоев и отчёты об ошибках Windows"
@@ -169,7 +171,7 @@ public partial class CleanupView : UserControl
         CancelBtn.Visibility = Visibility.Visible;
         ProgressPanel.Visibility = Visibility.Visible;
         ProgressText.Text = "Сканирование...";
-        EmptyText.Visibility = Visibility.Collapsed;
+        EmptyPanel.Visibility = Visibility.Collapsed;
         ResultsList.Visibility = Visibility.Collapsed;
 
         var progress = new Progress<ScanProgress>(p =>
@@ -201,7 +203,7 @@ public partial class CleanupView : UserControl
         {
             if (ReferenceEquals(_scanCts, cts))
             {
-                EmptyText.Visibility = Visibility.Visible;
+                EmptyPanel.Visibility = Visibility.Visible;
                 EmptyText.Text = "Сканирование отменено.";
             }
         }
@@ -209,7 +211,7 @@ public partial class CleanupView : UserControl
         {
             if (ReferenceEquals(_scanCts, cts))
             {
-                EmptyText.Visibility = Visibility.Visible;
+                EmptyPanel.Visibility = Visibility.Visible;
                 EmptyText.Text = $"Ошибка сканирования: {ex.Message}";
             }
         }
@@ -234,11 +236,27 @@ public partial class CleanupView : UserControl
 
     private void ItemCheck_Click(object sender, RoutedEventArgs e) => UpdateQueueFooter();
 
+    private void CleanupRow_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not CleanupItem item) return;
+        if (e.OriginalSource is DependencyObject dep)
+        {
+            DependencyObject? cur = dep;
+            while (cur is not null && !ReferenceEquals(cur, fe))
+            {
+                if (cur is ButtonBase) return;
+                cur = cur is Visual ? VisualTreeHelper.GetParent(cur) : LogicalTreeHelper.GetParent(cur);
+            }
+        }
+        item.IsSelected = !item.IsSelected;
+        UpdateQueueFooter();
+        e.Handled = true;
+    }
+
     private void SelectAllInTab_Click(object sender, RoutedEventArgs e)
     {
         if (!_resultsByCategory.TryGetValue(_currentCategory, out var list)) return;
         foreach (var item in list) item.IsSelected = true;
-        ResultsList.Items.Refresh();
         UpdateQueueFooter();
     }
 
@@ -246,7 +264,6 @@ public partial class CleanupView : UserControl
     {
         if (!_resultsByCategory.TryGetValue(_currentCategory, out var list)) return;
         foreach (var item in list) item.IsSelected = false;
-        ResultsList.Items.Refresh();
         UpdateQueueFooter();
     }
 
@@ -320,8 +337,12 @@ public partial class CleanupView : UserControl
         _main.ShowToast(result.Message);
         _main.RefreshQuarantineBadge();
 
-        foreach (var kv in _resultsByCategory)
-            kv.Value.RemoveAll(item => !File.Exists(item.Path) && !Directory.Exists(item.Path));
+        foreach (var key in _resultsByCategory.Keys.ToList())
+        {
+            _resultsByCategory[key] = _resultsByCategory[key]
+                .Where(item => File.Exists(item.Path) || Directory.Exists(item.Path))
+                .ToList();
+        }
 
         UpdateCategoryUi();
     }
@@ -393,8 +414,12 @@ public partial class CleanupView : UserControl
         _main.ShowToast(res.Message);
         if (res.Success)
         {
-            foreach (var kv in _resultsByCategory)
-                kv.Value.RemoveAll(i => string.Equals(i.Path, item.Path, StringComparison.OrdinalIgnoreCase));
+            foreach (var key in _resultsByCategory.Keys.ToList())
+            {
+                _resultsByCategory[key] = _resultsByCategory[key]
+                    .Where(i => !string.Equals(i.Path, item.Path, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+            }
             _main.RefreshQuarantineBadge();
             UpdateCategoryUi();
         }

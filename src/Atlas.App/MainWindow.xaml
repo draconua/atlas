@@ -13,7 +13,7 @@
         Drop="Window_Drop">
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="228"/>
+            <ColumnDefinition Width="232"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
@@ -30,93 +30,136 @@
                 </Grid.RowDefinitions>
 
                 <!-- App Header -->
-                <StackPanel Grid.Row="0" Margin="18,18,18,16">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Width="28" Height="28" CornerRadius="6"
+                <Border Grid.Row="0"
+                        Margin="10,10,10,6"
+                        Padding="10,8"
+                        CornerRadius="7"
+                        Background="{StaticResource BgSurfaceBrush}"
+                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Width="30" Height="30"
+                                CornerRadius="7"
                                 Background="{StaticResource BgElevatedBrush}"
                                 BorderBrush="{StaticResource BorderStrongBrush}"
                                 BorderThickness="1"
                                 Margin="0,0,10,0">
                             <Grid>
-                                <Polygon Points="14,5 17,14 14,23 11,14" Fill="{StaticResource AccentBrush}"/>
-                                <Polygon Points="5,14 14,11 23,14 14,17" Fill="#C8C8D2" Opacity="0.85"/>
+                                <Polygon Points="15,5 18.2,15 15,25 11.8,15" Fill="{StaticResource AccentBrush}"/>
+                                <Polygon Points="5,15 15,11.8 25,15 15,18.2" Fill="#C8C8D2" Opacity="0.85"/>
                                 <Ellipse Width="4" Height="4" Fill="{StaticResource BgElevatedBrush}"/>
                             </Grid>
                         </Border>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="Atlas" FontSize="16" FontWeight="SemiBold"/>
-                            <TextBlock Text="{DynamicResource AppSubtitle}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="Atlas" FontSize="15.5" FontWeight="SemiBold"/>
+                            <TextBlock Text="{DynamicResource AppSubtitle}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
-                    </StackPanel>
-                </StackPanel>
+                        <Border Grid.Column="2"
+                                Background="{StaticResource BgRecessedBrush}"
+                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="5,1.5"
+                                VerticalAlignment="Top">
+                            <TextBlock Text="2.0" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Typography.NumeralAlignment="Tabular"/>
+                        </Border>
+                    </Grid>
+                </Border>
 
                 <!-- Navigation -->
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="0,2,0,8">
+                        <TextBlock Text="{DynamicResource SideGroupMain}"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="20,2,16,3"/>
+
                         <RadioButton x:Name="NavOverview" Style="{StaticResource NavButton}" IsChecked="True" Checked="Nav_Checked" Tag="Overview">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="M3,10 L10,3 L17,10 V17 H12 V12 H8 V17 H3 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0"/>
+                                <Path Data="M3,10 L10,3 L17,10 V17 H12 V12 H8 V17 H3 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" Margin="0,0,10,0"/>
                                 <TextBlock Text="{DynamicResource NavOverview}" FontSize="13"/>
                             </StackPanel>
                         </RadioButton>
 
                         <RadioButton x:Name="NavPrograms" Style="{StaticResource NavButton}" Checked="Nav_Checked" Tag="Programs">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="M3,3 H9 V9 H3 Z M11,3 H17 V9 H11 Z M3,11 H9 V17 H3 Z M11,11 H17 V17 H11 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0"/>
+                                <Path Data="M3,3 H9 V9 H3 Z M11,3 H17 V9 H11 Z M3,11 H9 V17 H3 Z M11,11 H17 V17 H11 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" Margin="0,0,10,0"/>
                                 <TextBlock Text="{DynamicResource NavPrograms}" FontSize="13"/>
                             </StackPanel>
                         </RadioButton>
 
                         <RadioButton x:Name="NavSpaceMap" Style="{StaticResource NavButton}" Checked="Nav_Checked" Tag="SpaceMap">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="M2,3 H18 V17 H2 Z M2,10 H11 M11,3 V17 M11,12 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0"/>
+                                <Path Data="M2,3 H18 V17 H2 Z M2,10 H11 M11,3 V17 M11,12 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" Margin="0,0,10,0"/>
                                 <TextBlock Text="{DynamicResource NavSpaceMap}" FontSize="13"/>
                             </StackPanel>
                         </RadioButton>
 
                         <RadioButton x:Name="NavCleanup" Style="{StaticResource NavButton}" Checked="Nav_Checked" Tag="Cleanup">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="M4,6 H16 M7,6 V4 H13 V6 M6,6 L7,17 H13 L14,6" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0"/>
+                                <Path Data="M4,6 H16 M7,6 V4 H13 V6 M6,6 L7,17 H13 L14,6" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" Margin="0,0,10,0"/>
                                 <TextBlock Text="{DynamicResource NavCleanup}" FontSize="13"/>
                             </StackPanel>
                         </RadioButton>
 
-                        <Separator Margin="14,10"/>
+                        <TextBlock Text="{DynamicResource SideGroupSystem}"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="20,8,16,3"/>
 
                         <RadioButton x:Name="NavStartup" Style="{StaticResource NavButton}" Checked="Nav_Checked" Tag="Startup">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="M10,2 V10 M5.5,4.8 A7,7 0 1 0 14.5,4.8" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0"/>
+                                <Path Data="M10,2 V10 M5.5,4.8 A7,7 0 1 0 14.5,4.8" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" Margin="0,0,10,0"/>
                                 <TextBlock Text="{DynamicResource NavStartup}" FontSize="13"/>
                             </StackPanel>
                         </RadioButton>
 
                         <RadioButton x:Name="NavDrivers" Style="{StaticResource NavButton}" Checked="Nav_Checked" Tag="Drivers">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="M6,6 H14 V14 H6 Z M8,2 V6 M12,2 V6 M8,14 V18 M12,14 V18 M2,8 H6 M2,12 H6 M14,8 H18 M14,12 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0"/>
+                                <Path Data="M6,6 H14 V14 H6 Z M8,2 V6 M12,2 V6 M8,14 V18 M12,14 V18 M2,8 H6 M2,12 H6 M14,8 H18 M14,12 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" Margin="0,0,10,0"/>
                                 <TextBlock Text="{DynamicResource NavDrivers}" FontSize="13"/>
                             </StackPanel>
                         </RadioButton>
 
-                        <Separator Margin="14,10"/>
+                        <RadioButton x:Name="NavActivation" Style="{StaticResource NavButton}" Checked="Nav_Checked" Tag="Activation">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M12.5,3.5 A4.5,4.5 0 1 0 15.8,11.2 L17.5,12.9 L15.8,14.6 L14.1,12.9 L12.5,14.5 L14,16 L12.3,17.7 L10.8,16.2 L9.5,17.5 L8,16 L9.3,14.7 A4.5,4.5 0 0 0 12.5,3.5 Z M12.5,6.5 A1.5,1.5 0 1 1 12.5,9.5 A1.5,1.5 0 0 1 12.5,6.5 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" Margin="0,0,10,0"/>
+                                <TextBlock Text="{DynamicResource NavActivation}" FontSize="13"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <TextBlock Text="{DynamicResource SideGroupSafety}"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="20,8,16,3"/>
 
                         <RadioButton x:Name="NavQuarantine" Style="{StaticResource NavButton}" Checked="Nav_Checked" Tag="Quarantine">
-                            <Grid Width="174">
+                            <Grid Width="178">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <Path Grid.Column="0" Data="M10,2 L17,5 V10 C17,14.2 13.8,17.2 10,18.2 C6.2,17.2 3,14.2 3,10 V5 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0"/>
+                                <Path Grid.Column="0" Data="M10,2 L17,5 V10 C17,14.2 13.8,17.2 10,18.2 C6.2,17.2 3,14.2 3,10 V5 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" Margin="0,0,10,0"/>
                                 <TextBlock Grid.Column="1" Text="{DynamicResource NavQuarantine}" FontSize="13" TextTrimming="CharacterEllipsis"/>
-                                <Border x:Name="QuarantineBadge" Grid.Column="2" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" CornerRadius="8" Padding="6,1" Visibility="Collapsed">
-                                    <TextBlock x:Name="QuarantineBadgeText" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <Border x:Name="QuarantineBadge" Grid.Column="2" Background="{StaticResource AccentBadgeBgBrush}" BorderBrush="{StaticResource BorderAccentSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="6,1" Visibility="Collapsed">
+                                    <TextBlock x:Name="QuarantineBadgeText" FontSize="10.5" Foreground="{StaticResource AccentBadgeTextBrush}" Typography.NumeralAlignment="Tabular"/>
                                 </Border>
                             </Grid>
                         </RadioButton>
 
                         <RadioButton x:Name="NavJournal" Style="{StaticResource NavButton}" Checked="Nav_Checked" Tag="Journal">
                             <StackPanel Orientation="Horizontal">
-                                <Path Data="M4,3 H16 V17 H4 Z M7,7 H13 M7,10 H13 M7,13 H11" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0"/>
+                                <Path Data="M4,3 H16 V17 H4 Z M7,7 H13 M7,10 H13 M7,13 H11" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.35" Width="17" Height="17" Stretch="Uniform" Margin="0,0,10,0"/>
                                 <TextBlock Text="{DynamicResource NavJournal}" FontSize="13"/>
                             </StackPanel>
                         </RadioButton>
@@ -125,14 +168,13 @@
 
                 <!-- Footer status & Elevation -->
                 <Border Grid.Row="2"
-                        Margin="10"
-                        Padding="12,10"
-                        CornerRadius="6"
+                        Margin="10,4,10,10"
+                        Padding="11,8"
+                        CornerRadius="7"
                         Background="{StaticResource BgSurfaceBrush}"
                         BorderBrush="{StaticResource BorderSubtleBrush}"
                         BorderThickness="1">
                     <StackPanel>
-                        <!-- System privilege block -->
                         <Grid VerticalAlignment="Center">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -149,16 +191,16 @@
                                 FontSize="11.5"
                                 Click="ElevateBtn_Click"/>
 
-                        <Separator Margin="0,10,0,8"/>
+                        <Separator Margin="0,8,0,6"/>
 
-                        <!-- Portable mode & Language switcher (dedicated non-overlapping row) -->
+                        <!-- Portable mode & Language switcher -->
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="{DynamicResource FooterPortable}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
-                            <Border Grid.Column="1" Background="{StaticResource BgWindowBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="2">
+                            <Border Grid.Column="1" Background="{StaticResource BgRecessedBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="2">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton x:Name="LangRuBtn" Content="RU" GroupName="LangSwitch" Style="{StaticResource MiniSegmentButton}" IsChecked="True" Checked="Lang_Checked" Tag="ru"/>
                                     <RadioButton x:Name="LangEnBtn" Content="EN" GroupName="LangSwitch" Style="{StaticResource MiniSegmentButton}" Margin="2,0,0,0" Checked="Lang_Checked" Tag="en"/>
@@ -182,18 +224,20 @@
             <!-- Subtle status toast bar -->
             <Border x:Name="ToastBar"
                     Grid.Row="1"
-                    Background="#242429"
-                    BorderBrush="{StaticResource BorderStrongBrush}"
+                    Background="#232227"
+                    BorderBrush="{StaticResource BorderAccentSubtleBrush}"
                     BorderThickness="0,1,0,0"
                     Padding="18,9"
                     Visibility="Collapsed">
                 <Grid>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="ToastText" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                    <Button Grid.Column="1" Content="{DynamicResource ToastClose}" Style="{StaticResource GhostButton}" Padding="6,2" FontSize="11.5" Click="ToastClose_Click"/>
+                    <Ellipse Grid.Column="0" Width="6" Height="6" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock x:Name="ToastText" Grid.Column="1" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <Button Grid.Column="2" Content="{DynamicResource ToastClose}" Style="{StaticResource GhostButton}" Padding="6,2" FontSize="11.5" Click="ToastClose_Click"/>
                 </Grid>
             </Border>
         </Grid>
@@ -201,13 +245,13 @@
         <!-- Drag & Drop Overlay -->
         <Border x:Name="DropOverlay"
                 Grid.ColumnSpan="2"
-                Background="#DC171719"
+                Background="#DC161619"
                 Visibility="Collapsed"
                 IsHitTestVisible="False">
             <Border Margin="36"
                     BorderBrush="{StaticResource AccentBrush}"
                     BorderThickness="2"
-                    CornerRadius="10"
+                    CornerRadius="12"
                     Background="#1F1D1A">
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                     <TextBlock Text="{DynamicResource DropTitle}" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
