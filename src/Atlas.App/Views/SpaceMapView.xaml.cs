@@ -36,6 +36,7 @@ public partial class SpaceMapView : UserControl
     private readonly MainWindow _main;
     private CancellationTokenSource? _scanCts;
     private TreemapNode? _scannedRoot;
+    private TreemapNode? _liveSnapshotRoot;
     private TreemapNode? _currentViewNode;
     private readonly Stack<TreemapNode> _history = new();
     private readonly List<CollectedEntryVm> _collector = [];
@@ -73,6 +74,7 @@ public partial class SpaceMapView : UserControl
         Loaded += SpaceMapView_Loaded;
 
         MapControl.DrillDownRequested += (_, node) => DrillInto(node);
+        MapControl.RestoreZoomRequested += (_, _) => RestoreToRoot();
         MapControl.OpenInExplorerRequested += (_, node) => Win32Interop.RevealInExplorer(node.FullPath);
         MapControl.CopyPathRequested += (_, node) =>
         {
@@ -528,8 +530,11 @@ public partial class SpaceMapView : UserControl
         _activeScanPath = rootPath;
         _history.Clear();
         _scannedRoot = null;
+        _liveSnapshotRoot = null;
         _currentViewNode = null;
         MapControl.SelectedNode = null;
+        MapControl.SetView(null, isZoomed: false, zoomRootName: "");
+        MapControl.ResetExpansionState();
         MapControl.CategoryFilter = null;
         TypesListBox.SelectedItem = null;
         ClearTypeFilterBar.Visibility = Visibility.Collapsed;
@@ -554,11 +559,15 @@ public partial class SpaceMapView : UserControl
             HeaderSummaryText.Text = $"{rootPath} — {summary}";
             ScanCurrentPathText.Text = p.CurrentPath;
 
-            if (_currentViewNode is null || ReferenceEquals(_currentViewNode, _scannedRoot) || _history.Count == 0)
+            bool showingLiveRoot = _currentViewNode is null || ReferenceEquals(_currentViewNode, _liveSnapshotRoot);
+            _liveSnapshotRoot = p.RootSnapshot;
+            if (showingLiveRoot)
             {
-                MapControl.RootNode = p.RootSnapshot;
+                _currentViewNode = p.RootSnapshot;
+                MapControl.SetView(p.RootSnapshot, isZoomed: false, zoomRootName: p.RootSnapshot.Name);
                 UpdateBreadcrumbs(p.RootSnapshot);
                 if (SideTabTop.IsChecked == true) RefreshTopList(p.RootSnapshot);
+                UpdateNavButtons();
             }
         });
 
@@ -569,12 +578,10 @@ public partial class SpaceMapView : UserControl
             if (!ReferenceEquals(_scanCts, cts)) return;
 
             _scannedRoot = fullTree;
-            _currentViewNode = fullTree;
-            MapControl.RootNode = fullTree;
-            UpdateBreadcrumbs(fullTree);
-            RefreshSideData(fullTree);
+            _liveSnapshotRoot = null;
+            _history.Clear();
+            SetCurrentViewNode(fullTree, pushHistory: false);
             ScanProgressBar.Visibility = Visibility.Collapsed;
-            UpdateNavButtons();
         }
         catch (Exception ex)
         {
@@ -598,50 +605,58 @@ public partial class SpaceMapView : UserControl
         }
     }
 
-    private void DrillInto(TreemapNode node)
+    private TreemapNode? GetAnchorRoot()
     {
-        if (_currentViewNode is not null)
+        return _scannedRoot ?? _liveSnapshotRoot;
+    }
+
+    private void SetCurrentViewNode(TreemapNode? node, bool pushHistory, TreemapNode? selectAfter = null)
+    {
+        if (pushHistory && _currentViewNode is not null && !ReferenceEquals(_currentViewNode, node))
             _history.Push(_currentViewNode);
 
         _currentViewNode = node;
-        MapControl.RootNode = node;
-        MapControl.SelectedNode = null;
+        var anchor = GetAnchorRoot();
+        bool isZoomed = node is not null && anchor is not null && !ReferenceEquals(node, anchor);
+        MapControl.SetView(node, isZoomed, anchor?.Name);
+        MapControl.SelectedNode = selectAfter;
         UpdateBreadcrumbs(node);
         RefreshSideData(node);
         UpdateNavButtons();
     }
 
+    private void DrillInto(TreemapNode node)
+    {
+        SetCurrentViewNode(node, pushHistory: true);
+    }
+
+    private void RestoreToRoot()
+    {
+        var anchor = GetAnchorRoot();
+        if (anchor is null || ReferenceEquals(_currentViewNode, anchor))
+            return;
+
+        var previouslyZoomed = _currentViewNode;
+        SetCurrentViewNode(anchor, pushHistory: true, selectAfter: previouslyZoomed);
+    }
+
     private void Back_Click(object sender, RoutedEventArgs e)
     {
         if (_history.Count == 0) return;
-        _currentViewNode = _history.Pop();
-        MapControl.RootNode = _currentViewNode;
-        MapControl.SelectedNode = null;
-        UpdateBreadcrumbs(_currentViewNode);
-        RefreshSideData(_currentViewNode);
-        UpdateNavButtons();
+        var prev = _history.Pop();
+        SetCurrentViewNode(prev, pushHistory: false);
     }
 
     private void Up_Click(object sender, RoutedEventArgs e)
     {
         if (_currentViewNode?.Parent is not null)
         {
-            _history.Push(_currentViewNode);
-            _currentViewNode = _currentViewNode.Parent;
-            MapControl.RootNode = _currentViewNode;
-            MapControl.SelectedNode = null;
-            UpdateBreadcrumbs(_currentViewNode);
-            RefreshSideData(_currentViewNode);
-            UpdateNavButtons();
+            SetCurrentViewNode(_currentViewNode.Parent, pushHistory: true);
         }
         else if (_scannedRoot is not null && !ReferenceEquals(_currentViewNode, _scannedRoot))
         {
             _history.Clear();
-            _currentViewNode = _scannedRoot;
-            MapControl.RootNode = _scannedRoot;
-            UpdateBreadcrumbs(_scannedRoot);
-            RefreshSideData(_scannedRoot);
-            UpdateNavButtons();
+            SetCurrentViewNode(_scannedRoot, pushHistory: false);
         }
     }
 
@@ -656,8 +671,9 @@ public partial class SpaceMapView : UserControl
 
     private void UpdateNavButtons()
     {
+        var anchor = GetAnchorRoot();
         BackBtn.IsEnabled = _history.Count > 0;
-        UpBtn.IsEnabled = _currentViewNode is not null && _scannedRoot is not null && !ReferenceEquals(_currentViewNode, _scannedRoot);
+        UpBtn.IsEnabled = _currentViewNode is not null && anchor is not null && !ReferenceEquals(_currentViewNode, anchor);
     }
 
     private void UpdateBreadcrumbs(TreemapNode? node)
@@ -690,14 +706,7 @@ public partial class SpaceMapView : UserControl
             btn.Click += (_, _) =>
             {
                 if (!ReferenceEquals(item, _currentViewNode))
-                {
-                    if (_currentViewNode is not null) _history.Push(_currentViewNode);
-                    _currentViewNode = item;
-                    MapControl.RootNode = item;
-                    UpdateBreadcrumbs(item);
-                    RefreshSideData(item);
-                    UpdateNavButtons();
-                }
+                    SetCurrentViewNode(item, pushHistory: true);
             };
             BreadcrumbPanel.Children.Add(btn);
             if (i < chain.Count - 1)

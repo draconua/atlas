@@ -100,7 +100,9 @@ public static class SquarifiedLayout
         double width,
         double height,
         int depth = 0,
-        bool groupSmall = true)
+        bool groupSmall = true,
+        int maxDirectTiles = MaxDirectTiles,
+        TreemapNode? parentNode = null)
     {
         var result = new List<LayoutTile>();
         if (width < 4 || height < 4 || nodes.Count == 0) return result;
@@ -114,7 +116,10 @@ public static class SquarifiedLayout
         long totalBytes = ordered.Sum(n => n.SizeBytes);
         if (totalBytes <= 0) return result;
 
-        if (groupSmall && ordered.Count > 12)
+        int directCap = Math.Max(4, maxDirectTiles);
+        int minVisible = Math.Min(8, directCap);
+
+        if (groupSmall && ordered.Count > Math.Min(12, directCap))
         {
             var major = new List<TreemapNode>();
             var minor = new List<TreemapNode>();
@@ -122,7 +127,7 @@ public static class SquarifiedLayout
             for (int i = 0; i < ordered.Count; i++)
             {
                 double ratio = (double)ordered[i].SizeBytes / totalBytes;
-                if (i < MaxDirectTiles && (ratio >= MinAreaRatio || i < 8))
+                if (i < directCap && (ratio >= MinAreaRatio || i < minVisible))
                     major.Add(ordered[i]);
                 else
                     minor.Add(ordered[i]);
@@ -138,7 +143,8 @@ public static class SquarifiedLayout
                     FileCount = minor.Sum(m => m.FileCount),
                     IsDirectory = true,
                     IsSyntheticOther = true,
-                    Category = SpaceCategory.Other
+                    Category = SpaceCategory.Other,
+                    Parent = parentNode
                 };
                 otherNode.Children.AddRange(minor);
                 major.Add(otherNode);

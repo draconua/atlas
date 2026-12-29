@@ -163,14 +163,17 @@ public sealed class CoreTests : IDisposable
     [Fact]
     public void SquarifiedLayout_ProducesBoundedTilesAndGroupsSmallItems()
     {
+        var parent = new TreemapNode { Name = "SteamApps", FullPath = @"N:\SteamApps", IsDirectory = true };
         var nodes = new List<TreemapNode>();
-        nodes.Add(new TreemapNode { Name = "Big", SizeBytes = 5000, FileCount = 1 });
+        nodes.Add(new TreemapNode { Name = "Big", SizeBytes = 5000, FileCount = 1, Parent = parent });
         for (int i = 0; i < 60; i++)
-            nodes.Add(new TreemapNode { Name = $"tiny_{i}", SizeBytes = 10, FileCount = 1 });
+            nodes.Add(new TreemapNode { Name = $"tiny_{i}", SizeBytes = 10, FileCount = 1, Parent = parent });
 
-        var tiles = SquarifiedLayout.Compute(nodes, 0, 0, 800, 600, groupSmall: true);
+        var tiles = SquarifiedLayout.Compute(nodes, 0, 0, 800, 600, groupSmall: true, maxDirectTiles: 16, parentNode: parent);
         Assert.NotEmpty(tiles);
-        Assert.Contains(tiles, t => t.Node.IsSyntheticOther);
+        var synthetic = Assert.Single(tiles, t => t.Node.IsSyntheticOther);
+        Assert.Same(parent, synthetic.Node.Parent);
+        Assert.True(tiles.Count <= 17);
         Assert.All(tiles, t =>
         {
             Assert.True(t.X >= -0.01 && t.Y >= -0.01);
